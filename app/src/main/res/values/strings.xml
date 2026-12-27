@@ -15,9 +15,9 @@
     <string name="pillar_lighting">Balanced Lighting</string>
     <string name="pillar_aspect">Exact Aspect Ratio</string>
 
-    <string name="privacy_card_title">Private &amp; Encrypted</string>
-    <string name="privacy_card_subtitle">Your photos are never stored, backed up, shared, or exposed publicly.</string>
-    <string name="privacy_bullet_tls">Encrypted HTTPS transfer with App Check</string>
+    <string name="privacy_card_title">100% Private &amp; On-Device</string>
+    <string name="privacy_card_subtitle">Photos never leave your phone—no uploads, no backups, no sharing.</string>
+    <string name="privacy_bullet_tls">Processed locally on your device · offline &amp; private</string>
     <string name="privacy_bullet_ephemeral">No permanent storage · temp copies erased immediately</string>
     <string name="privacy_bullet_picker">Single-photo access only · no full gallery scan</string>
     <string name="privacy_bullet_clean">No sharing, no filters, no ads, no trackers</string>
@@ -41,7 +41,7 @@
     <string name="enhancing_stage_denoise">Removing blur, grain &amp; compression artifacts…</string>
     <string name="enhancing_stage_restore">Restoring natural HD details with identity lock…</string>
     <string name="enhancing_stage_upscale">Refining resolution &amp; preserving aspect ratio…</string>
-    <string name="enhancing_eta">Encrypted AI restoration typically takes 20–50 seconds.</string>
+    <string name="enhancing_eta">Local HD restoration runs privately on your device in seconds.</string>
     <string name="cancel_enhancement">Cancel</string>
 
     <string name="compare_title">Before &amp; After</string>
@@ -65,6 +65,7 @@
     <string name="error_back_home">Choose Another Photo</string>
     <string name="error_camera_denied">Camera permission is required to capture a photo. You can still upload from Gallery.</string>
     <string name="error_camera_unavailable">Could not open camera on this device.</string>
+    <string name="error_picker_unavailable">No photo picker or file browser found on this device.</string>
     <string name="cd_back">Go back</string>
     <string name="cd_original_photo">Original uploaded photo</string>
     <string name="cd_enhanced_photo">Enhanced HD photo</string>

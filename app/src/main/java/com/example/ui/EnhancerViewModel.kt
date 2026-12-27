@@ -6,7 +6,7 @@ import android.net.Uri
 import android.util.Log
 import androidx.lifecycle.AndroidViewModel
 import androidx.lifecycle.viewModelScope
-import com.example.ai.PhotoEnhancerRepository
+import com.example.media.LocalHdEnhancer
 import com.example.media.PhotoProcessor
 import com.example.model.ComparisonMode
 import com.example.model.EnhancementStage
@@ -14,13 +14,8 @@ import com.example.model.EnhancerScreenState
 import com.example.model.OutputFormat
 import com.example.model.QualityTier
 import com.example.model.SavedExportResult
-import com.google.firebase.ai.type.QuotaExceededException
-import com.google.firebase.ai.type.RequestTimeoutException
-import com.google.firebase.ai.type.ServerException
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Job
-import kotlinx.coroutines.TimeoutCancellationException
-import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
@@ -30,8 +25,6 @@ import java.io.File
 private const val TAG = "EnhancerViewModel"
 
 class EnhancerViewModel(application: Application) : AndroidViewModel(application) {
-
-    private val enhancerRepo = PhotoEnhancerRepository()
 
     private val _screenState = MutableStateFlow<EnhancerScreenState>(EnhancerScreenState.Home)
     val screenState: StateFlow<EnhancerScreenState> = _screenState.asStateFlow()
@@ -52,26 +45,20 @@ class EnhancerViewModel(application: Application) : AndroidViewModel(application
     val isLoadingPhoto: StateFlow<Boolean> = _isLoadingPhoto.asStateFlow()
 
     private var enhancementJob: Job? = null
-    private var stageTickerJob: Job? = null
 
     init {
-        // Ensure zero stale temporary captures or legacy history copies remain on device
         viewModelScope.launch {
             PhotoProcessor.wipeEphemeralStorage(getApplication())
         }
     }
 
     /**
-     * Decodes a user-selected photo strictly into volatile memory.
-     * If it originated from a temporary camera capture file, the temp file is deleted immediately after decoding.
+     * Reads and decodes the selected photo URI (content:// or file://) safely in a single pass
+     * into volatile memory, immediately showing its preview on success.
+     * Any temporary camera capture copy is deleted immediately in finally {}.
      */
     fun onPhotoSelected(uri: Uri, tempFileToDelete: File? = null) {
         val context = getApplication<Application>()
-        if (!PhotoProcessor.isSupportedFormat(context, uri)) {
-            PhotoProcessor.deleteTempFileSafely(tempFileToDelete)
-            _snackbarMessage.value = "Please select a JPG, JPEG, PNG, or WEBP image."
-            return
-        }
         viewModelScope.launch {
             _isLoadingPhoto.value = true
             try {
@@ -84,11 +71,12 @@ class EnhancerViewModel(application: Application) : AndroidViewModel(application
                         selectedTier = QualityTier.FULL_HD
                     )
                 }.onFailure { error ->
-                    Log.e(TAG, "Failed to decode photo", error)
-                    _snackbarMessage.value = error.localizedMessage ?: "Unable to read this image."
+                    Log.e(TAG, "Failed to open/decode selected photo: $uri", error)
+                    _snackbarMessage.value = error.localizedMessage
+                        ?.takeIf { it.isNotBlank() }
+                        ?: "Could not open selected image. Please try another JPG, JPEG, PNG, or WEBP photo."
                 }
             } finally {
-                // Always erase temporary camera copy immediately after decoding into memory
                 PhotoProcessor.deleteTempFileSafely(tempFileToDelete)
                 _isLoadingPhoto.value = false
             }
@@ -116,9 +104,8 @@ class EnhancerViewModel(application: Application) : AndroidViewModel(application
         }
 
         enhancementJob?.cancel()
-        stageTickerJob?.cancel()
 
-        // Release any prior enhanced copy from memory before starting a new pass
+        // Release any prior enhanced copy before running a new local restoration pass
         if (current is EnhancerScreenState.Comparing && current.enhancedBitmap !== original) {
             runCatching {
                 if (!current.enhancedBitmap.isRecycled) current.enhancedBitmap.recycle()
@@ -132,56 +119,17 @@ class EnhancerViewModel(application: Application) : AndroidViewModel(application
             stage = EnhancementStage.ANALYZING
         )
 
-        // Advance visual restoration stages while the real encrypted AI request runs
-        stageTickerJob = viewModelScope.launch {
-            delay(2_200L)
-            updateEnhancingStage(EnhancementStage.DENOISING)
-            delay(6_000L)
-            updateEnhancingStage(EnhancementStage.RESTORING)
-            delay(10_000L)
-            updateEnhancingStage(EnhancementStage.UPSCALING)
-        }
-
         enhancementJob = viewModelScope.launch {
             try {
-                val aiInput = PhotoProcessor.prepareInputForAi(original)
-                val rawEnhanced = try {
-                    enhancerRepo.enhancePhoto(
-                        inputBitmap = aiInput,
-                        originalWidth = metrics.width,
-                        originalHeight = metrics.height,
-                        tier = tier
-                    )
-                } finally {
-                    if (aiInput !== original && !aiInput.isRecycled) {
-                        aiInput.recycle()
-                    }
-                }
-
-                stageTickerJob?.cancel()
-
-                // Strictly preserve exact original aspect ratio without stretching
-                val aligned = PhotoProcessor.alignToExactAspectRatio(
-                    enhanced = rawEnhanced,
+                val enhancedFinal = LocalHdEnhancer.enhance(
+                    source = original,
                     originalWidth = metrics.width,
-                    originalHeight = metrics.height
+                    originalHeight = metrics.height,
+                    tier = tier,
+                    onStageChanged = { stage -> updateEnhancingStage(stage) }
                 )
-                if (aligned !== rawEnhanced) rawEnhanced.recycle()
 
                 val (targetW, targetH) = tier.targetDimensions(metrics.width, metrics.height)
-                val enhancedFinal = if (maxOf(aligned.width, aligned.height) < minOf(targetW, 1920)) {
-                    val upscaled = PhotoProcessor.scaleToTargetTier(
-                        bitmap = aligned,
-                        originalWidth = metrics.width,
-                        originalHeight = metrics.height,
-                        tier = if (tier == QualityTier.UHD_4K) QualityTier.FULL_HD else tier
-                    )
-                    if (upscaled !== aligned) aligned.recycle()
-                    upscaled
-                } else {
-                    aligned
-                }
-
                 _comparisonMode.value = ComparisonMode.SLIDER
                 _screenState.value = EnhancerScreenState.Comparing(
                     originalBitmap = original,
@@ -192,52 +140,22 @@ class EnhancerViewModel(application: Application) : AndroidViewModel(application
                     tier = tier,
                     lastSaved = null
                 )
-            } catch (e: TimeoutCancellationException) {
-                stageTickerJob?.cancel()
-                Log.e(TAG, "Enhancement timed out", e)
-                _screenState.value = EnhancerScreenState.Error(
-                    message = "AI enhancement timed out. Please check your connection and try again.",
-                    originalBitmap = original,
-                    metrics = metrics,
-                    tier = tier
-                )
             } catch (e: CancellationException) {
-                stageTickerJob?.cancel()
                 throw e
-            } catch (e: QuotaExceededException) {
-                stageTickerJob?.cancel()
-                Log.e(TAG, "Quota exceeded", e)
+            } catch (e: OutOfMemoryError) {
+                System.gc()
+                Log.e(TAG, "Out of memory during local HD enhancement", e)
                 _screenState.value = EnhancerScreenState.Error(
-                    message = "AI quota reached or billing upgrade needed on the Firebase project. Please try again later.",
-                    originalBitmap = original,
-                    metrics = metrics,
-                    tier = tier
-                )
-            } catch (e: RequestTimeoutException) {
-                stageTickerJob?.cancel()
-                Log.e(TAG, "Request timeout", e)
-                _screenState.value = EnhancerScreenState.Error(
-                    message = "The enhancement request timed out on the server. Please retry.",
-                    originalBitmap = original,
-                    metrics = metrics,
-                    tier = tier
-                )
-            } catch (e: ServerException) {
-                stageTickerJob?.cancel()
-                Log.e(TAG, "Server exception during enhancement", e)
-                _screenState.value = EnhancerScreenState.Error(
-                    message = e.localizedMessage
-                        ?: "AI enhancement service returned an error. Please try again.",
+                    message = "Not enough device memory to process at this resolution. Please try HD or Full HD.",
                     originalBitmap = original,
                     metrics = metrics,
                     tier = tier
                 )
             } catch (e: Exception) {
-                stageTickerJob?.cancel()
-                Log.e(TAG, "Enhancement failed", e)
+                Log.e(TAG, "Local enhancement failed", e)
                 _screenState.value = EnhancerScreenState.Error(
                     message = e.localizedMessage
-                        ?: "Failed to enhance photo. Please try again.",
+                        ?: "Could not enhance this photo on device. Please try again.",
                     originalBitmap = original,
                     metrics = metrics,
                     tier = tier
@@ -248,7 +166,6 @@ class EnhancerViewModel(application: Application) : AndroidViewModel(application
 
     fun cancelEnhancement() {
         enhancementJob?.cancel()
-        stageTickerJob?.cancel()
         val current = _screenState.value
         if (current is EnhancerScreenState.Enhancing) {
             _screenState.value = EnhancerScreenState.PhotoReady(
@@ -325,7 +242,6 @@ class EnhancerViewModel(application: Application) : AndroidViewModel(application
 
     fun goHome() {
         enhancementJob?.cancel()
-        stageTickerJob?.cancel()
         _showExportSheet.value = false
         releaseCurrentBitmaps(keep = null)
         _screenState.value = EnhancerScreenState.Home
@@ -368,11 +284,13 @@ class EnhancerViewModel(application: Application) : AndroidViewModel(application
     override fun onCleared() {
         super.onCleared()
         enhancementJob?.cancel()
-        stageTickerJob?.cancel()
         releaseCurrentBitmaps(keep = null)
-        val cacheDir = File(getApplication<Application>().cacheDir, "camera_captures")
-        runCatching {
-            if (cacheDir.exists()) cacheDir.deleteRecursively()
+        val app = getApplication<Application>()
+        listOf(
+            File(app.cacheDir, "camera_captures"),
+            File(app.cacheDir, "decode_tmp")
+        ).forEach { dir ->
+            runCatching { if (dir.exists()) dir.deleteRecursively() }
         }
     }
 }

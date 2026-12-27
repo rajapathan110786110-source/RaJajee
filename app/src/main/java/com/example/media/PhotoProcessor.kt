@@ -4,10 +4,8 @@ import android.content.ContentValues
 import android.content.Context
 import android.graphics.Bitmap
 import android.graphics.BitmapFactory
-import android.graphics.Canvas
+import android.graphics.ImageDecoder
 import android.graphics.Matrix
-import android.graphics.Paint
-import android.graphics.Rect
 import android.media.ExifInterface
 import android.media.MediaScannerConnection
 import android.net.Uri
@@ -24,7 +22,10 @@ import com.example.model.SavedExportResult
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
 import java.io.File
+import java.io.FileInputStream
+import java.io.FileNotFoundException
 import java.io.FileOutputStream
+import java.io.InputStream
 import java.text.SimpleDateFormat
 import java.util.Date
 import java.util.Locale
@@ -42,7 +43,7 @@ object PhotoProcessor {
     private val SUPPORTED_EXTENSIONS = setOf("jpg", "jpeg", "png", "webp")
     private val SUPPORTED_MIMES = setOf("image/jpeg", "image/jpg", "image/png", "image/webp")
     private const val MAX_DECODE_EDGE = 2048
-    private const val MAX_AI_INPUT_EDGE = 1536
+    private const val MAX_SOURCE_COPY_BYTES = 100L * 1024L * 1024L // 100 MB safety cap
 
     fun createCameraCaptureFile(context: Context): Pair<File, Uri> {
         val dir = File(context.cacheDir, "camera_captures").apply { mkdirs() }
@@ -56,80 +57,297 @@ object PhotoProcessor {
         return file to uri
     }
 
-    fun isSupportedFormat(context: Context, uri: Uri): Boolean {
-        val mime = context.contentResolver.getType(uri)?.lowercase(Locale.US)
-        if (mime != null && mime in SUPPORTED_MIMES) return true
-        val ext = resolveExtension(context, uri, mime)
-        return ext == null || ext in SUPPORTED_EXTENSIONS
-    }
-
+    /**
+     * Copies any Android content:// or file:// image URI in a SINGLE streaming pass
+     * into a temporary app-private cache file, decodes it safely with full EXIF rotation
+     * and ImageDecoder (API 28+) / BitmapFactory fallback, and IMMEDIATELY deletes the
+     * temporary copy before returning.
+     *
+     * Handles Gallery, Google Photos, Files, Downloads, DocumentsUI, and one-shot streams.
+     */
     suspend fun decodePhoto(context: Context, uri: Uri): Result<DecodedPhoto> =
         withContext(Dispatchers.IO) {
-            runCatching {
+            var tempCopy: File? = null
+            try {
                 val resolver = context.contentResolver
-                val mime = resolver.getType(uri)?.lowercase(Locale.US)
-                val ext = resolveExtension(context, uri, mime)
-                if (mime != null && mime !in SUPPORTED_MIMES && (ext == null || ext !in SUPPORTED_EXTENSIONS)) {
-                    throw IllegalArgumentException("Unsupported format. Please select JPG, JPEG, PNG, or WEBP.")
+                val queriedMime = runCatching { resolver.getType(uri)?.lowercase(Locale.US) }.getOrNull()
+                val queriedExt = resolveExtension(context, uri, queriedMime)
+                val queriedSize = queryFileSize(context, uri)
+
+                // Single-pass copy into seekable private temp file so one-shot content:// URIs never fail
+                val decodeDir = File(context.cacheDir, "decode_tmp").apply { mkdirs() }
+                val tmp = File(decodeDir, "sel_${System.nanoTime()}.tmp")
+                tempCopy = tmp
+
+                val bytesCopied = copyUriToTempFile(context, uri, tmp)
+                if (bytesCopied <= 0L) {
+                    return@withContext Result.failure(
+                        IllegalStateException("The selected photo appears empty or could not be read.")
+                    )
                 }
 
-                val fileSize = queryFileSize(context, uri)
+                // Detect true image format from actual file header bytes (handles generic MIME providers)
+                val detectedFormat = detectFormatFromMagicBytes(tmp)
+                val actualFileSize = if (queriedSize > 0L) queriedSize else bytesCopied
+                if (detectedFormat == null) {
+                    val hint = detectOtherKnownFormat(tmp) ?: queriedExt?.uppercase(Locale.US)
+                    val msg = if (hint != null && hint !in setOf("JPG", "JPEG", "PNG", "WEBP")) {
+                        "Unsupported format ($hint). Please choose a JPG, JPEG, PNG, or WEBP photo."
+                    } else {
+                        "Unable to read this image. Please choose a valid JPG, JPEG, PNG, or WEBP photo."
+                    }
+                    return@withContext Result.failure(IllegalArgumentException(msg))
+                }
 
-                // Read original bounds without allocating full pixels
+                // Read dimensions reliably without allocating full pixel memory
                 val boundsOpts = BitmapFactory.Options().apply { inJustDecodeBounds = true }
-                resolver.openInputStream(uri)?.use { stream ->
-                    BitmapFactory.decodeStream(stream, null, boundsOpts)
-                } ?: throw IllegalStateException("Could not open selected image.")
-
+                BitmapFactory.decodeFile(tmp.absolutePath, boundsOpts)
                 val rawWidth = boundsOpts.outWidth
                 val rawHeight = boundsOpts.outHeight
+                val outMime = boundsOpts.outMimeType?.lowercase(Locale.US)
+
                 if (rawWidth <= 0 || rawHeight <= 0) {
-                    throw IllegalStateException("Unable to decode image dimensions.")
+                    return@withContext Result.failure(
+                        IllegalArgumentException("Unable to decode image dimensions. Please try another JPG, JPEG, PNG, or WEBP photo.")
+                    )
                 }
 
-                val orientation = resolver.openInputStream(uri)?.use { stream ->
-                    runCatching {
-                        ExifInterface(stream).getAttributeInt(
-                            ExifInterface.TAG_ORIENTATION,
-                            ExifInterface.ORIENTATION_NORMAL
-                        )
-                    }.getOrDefault(ExifInterface.ORIENTATION_NORMAL)
-                } ?: ExifInterface.ORIENTATION_NORMAL
-
-                val sampleSize = calculateInSampleSize(rawWidth, rawHeight, MAX_DECODE_EDGE)
-                val decodeOpts = BitmapFactory.Options().apply {
-                    inSampleSize = sampleSize
-                    inPreferredConfig = Bitmap.Config.ARGB_8888
+                val decodedResult = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.P) {
+                    decodeWithImageDecoder(tmp, MAX_DECODE_EDGE)
+                        ?: decodeWithBitmapFactory(tmp, rawWidth, rawHeight, MAX_DECODE_EDGE)
+                } else {
+                    decodeWithBitmapFactory(tmp, rawWidth, rawHeight, MAX_DECODE_EDGE)
                 }
-                val rawBitmap = resolver.openInputStream(uri)?.use { stream ->
-                    BitmapFactory.decodeStream(stream, null, decodeOpts)
-                } ?: throw IllegalStateException("Unable to decode image bitmap.")
 
-                val rotatedBitmap = applyExifOrientation(rawBitmap, orientation)
-                if (rotatedBitmap !== rawBitmap) rawBitmap.recycle()
+                val (finalBitmap, originalWidth, originalHeight) = decodedResult
+                    ?: return@withContext Result.failure(
+                        IllegalStateException("Could not decode image pixels. The photo may be corrupted or too large.")
+                    )
 
-                val isQuarterTurn = orientation == ExifInterface.ORIENTATION_ROTATE_90 ||
-                    orientation == ExifInterface.ORIENTATION_ROTATE_270 ||
-                    orientation == ExifInterface.ORIENTATION_TRANSPOSE ||
-                    orientation == ExifInterface.ORIENTATION_TRANSVERSE
-
-                val originalWidth = if (isQuarterTurn) rawHeight else rawWidth
-                val originalHeight = if (isQuarterTurn) rawWidth else rawHeight
-                val formatLabel = resolveFormatLabel(ext, mime, boundsOpts.outMimeType)
+                val formatLabel = detectedFormat ?: resolveFormatLabel(queriedExt, queriedMime, outMime)
                 val metrics = analyzeBitmapMetrics(
-                    bitmap = rotatedBitmap,
+                    bitmap = finalBitmap,
                     originalWidth = originalWidth,
                     originalHeight = originalHeight,
                     formatLabel = formatLabel,
-                    fileSizeBytes = fileSize
+                    fileSizeBytes = actualFileSize
                 )
 
-                DecodedPhoto(bitmap = rotatedBitmap, metrics = metrics)
+                Result.success(DecodedPhoto(bitmap = finalBitmap, metrics = metrics))
+            } catch (e: SecurityException) {
+                Result.failure(
+                    SecurityException("Permission to read the selected photo was denied. Please pick it again.", e)
+                )
+            } catch (e: FileNotFoundException) {
+                Result.failure(
+                    FileNotFoundException("The selected photo could not be found. It may have been moved or deleted.")
+                )
+            } catch (e: OutOfMemoryError) {
+                System.gc()
+                Result.failure(
+                    IllegalStateException("This image is too large for available memory. Please try a smaller photo.", e)
+                )
+            } catch (e: Exception) {
+                Result.failure(
+                    IllegalStateException(
+                        e.localizedMessage?.takeIf { it.isNotBlank() }
+                            ?: "Could not open the selected image. Please try another photo.",
+                        e
+                    )
+                )
+            } finally {
+                // ALWAYS delete temporary copy immediately after decoding
+                deleteTempFileSafely(tempCopy)
             }
         }
 
+    private fun copyUriToTempFile(context: Context, uri: Uri, destination: File): Long {
+        val resolver = context.contentResolver
+        val inputStream: InputStream = openReliableInputStream(resolver, uri)
+            ?: throw IllegalStateException("Could not open the selected photo stream from provider.")
+
+        return inputStream.use { input ->
+            FileOutputStream(destination).use { output ->
+                val buffer = ByteArray(64 * 1024)
+                var total = 0L
+                while (true) {
+                    val read = input.read(buffer)
+                    if (read <= 0) break
+                    total += read
+                    if (total > MAX_SOURCE_COPY_BYTES) {
+                        throw IllegalArgumentException("Selected image exceeds the 100 MB safety limit.")
+                    }
+                    output.write(buffer, 0, read)
+                }
+                output.flush()
+                total
+            }
+        }
+    }
+
+    private fun openReliableInputStream(
+        resolver: android.content.ContentResolver,
+        uri: Uri
+    ): InputStream? {
+        // Attempt 1: Standard ContentResolver stream (handles Gallery, Google Photos, SAF, FileProvider)
+        runCatching { resolver.openInputStream(uri) }.getOrNull()?.let { return it }
+
+        // Attempt 2: Direct ParcelFileDescriptor read (handles certain OEM Gallery & Files providers)
+        runCatching {
+            val pfd = resolver.openFileDescriptor(uri, "r") ?: return@runCatching null
+            return object : FileInputStream(pfd.fileDescriptor) {
+                override fun close() {
+                    try {
+                        super.close()
+                    } finally {
+                        runCatching { pfd.close() }
+                    }
+                }
+            }
+        }.getOrNull()?.let { return it }
+
+        // Attempt 3: Direct FileInputStream ONLY if caller provided a plain file:// URI
+        if (uri.scheme == "file") {
+            val path = uri.path ?: return null
+            val f = File(path)
+            if (f.exists() && f.canRead()) {
+                return FileInputStream(f)
+            }
+        }
+        return null
+    }
+
+    private fun decodeWithImageDecoder(
+        file: File,
+        maxEdge: Int
+    ): Triple<Bitmap, Int, Int>? {
+        if (Build.VERSION.SDK_INT < Build.VERSION_CODES.P) return null
+        return runCatching {
+            var orientedW = 0
+            var orientedH = 0
+            val source = ImageDecoder.createSource(file)
+            val bitmap = ImageDecoder.decodeBitmap(source) { decoder, info, _ ->
+                decoder.allocator = ImageDecoder.ALLOCATOR_SOFTWARE
+                decoder.isMutableRequired = false
+                // ImageDecoder automatically accounts for EXIF orientation in info.size!
+                orientedW = info.size.width
+                orientedH = info.size.height
+                val longEdge = maxOf(orientedW, orientedH)
+                if (longEdge > maxEdge) {
+                    val ratio = maxEdge.toFloat() / longEdge.toFloat()
+                    val targetW = (orientedW * ratio).roundToInt().coerceAtLeast(1)
+                    val targetH = (orientedH * ratio).roundToInt().coerceAtLeast(1)
+                    decoder.setTargetSize(targetW, targetH)
+                }
+            }
+            val argb = if (bitmap.config != Bitmap.Config.ARGB_8888) {
+                bitmap.copy(Bitmap.Config.ARGB_8888, false).also { bitmap.recycle() }
+            } else {
+                bitmap
+            }
+            Triple(argb, orientedW.coerceAtLeast(argb.width), orientedH.coerceAtLeast(argb.height))
+        }.getOrNull()
+    }
+
+    private fun decodeWithBitmapFactory(
+        file: File,
+        rawWidth: Int,
+        rawHeight: Int,
+        maxEdge: Int
+    ): Triple<Bitmap, Int, Int>? {
+        val orientation = runCatching {
+            ExifInterface(file.absolutePath).getAttributeInt(
+                ExifInterface.TAG_ORIENTATION,
+                ExifInterface.ORIENTATION_NORMAL
+            )
+        }.getOrDefault(ExifInterface.ORIENTATION_NORMAL)
+
+        val sampleSize = calculateInSampleSize(rawWidth, rawHeight, maxEdge)
+        val decodeOpts = BitmapFactory.Options().apply {
+            inSampleSize = sampleSize
+            inPreferredConfig = Bitmap.Config.ARGB_8888
+        }
+        val decoded = BitmapFactory.decodeFile(file.absolutePath, decodeOpts) ?: return null
+        val rotated = applyExifOrientation(decoded, orientation)
+        if (rotated !== decoded) decoded.recycle()
+
+        // Ensure decoded preview never exceeds maxEdge on either side
+        val bounded = scaleForMaxEdge(rotated, maxEdge)
+        if (bounded !== rotated) rotated.recycle()
+
+        val isQuarterTurn = orientation == ExifInterface.ORIENTATION_ROTATE_90 ||
+            orientation == ExifInterface.ORIENTATION_ROTATE_270 ||
+            orientation == ExifInterface.ORIENTATION_TRANSPOSE ||
+            orientation == ExifInterface.ORIENTATION_TRANSVERSE
+        val orientedW = if (isQuarterTurn) rawHeight else rawWidth
+        val orientedH = if (isQuarterTurn) rawWidth else rawHeight
+        return Triple(bounded, orientedW, orientedH)
+    }
+
+    internal fun detectFormatFromMagicBytes(header: ByteArray, length: Int): String? {
+        if (length >= 3 &&
+            (header[0].toInt() and 0xFF) == 0xFF &&
+            (header[1].toInt() and 0xFF) == 0xD8 &&
+            (header[2].toInt() and 0xFF) == 0xFF
+        ) {
+            return "JPG"
+        }
+        if (length >= 8 &&
+            (header[0].toInt() and 0xFF) == 0x89 &&
+            header[1] == 0x50.toByte() &&
+            header[2] == 0x4E.toByte() &&
+            header[3] == 0x47.toByte() &&
+            header[4] == 0x0D.toByte() &&
+            header[5] == 0x0A.toByte() &&
+            header[6] == 0x1A.toByte() &&
+            header[7] == 0x0A.toByte()
+        ) {
+            return "PNG"
+        }
+        if (length >= 12 &&
+            header[0] == 'R'.code.toByte() &&
+            header[1] == 'I'.code.toByte() &&
+            header[2] == 'F'.code.toByte() &&
+            header[3] == 'F'.code.toByte() &&
+            header[8] == 'W'.code.toByte() &&
+            header[9] == 'E'.code.toByte() &&
+            header[10] == 'B'.code.toByte() &&
+            header[11] == 'P'.code.toByte()
+        ) {
+            return "WEBP"
+        }
+        return null
+    }
+
+    private fun detectFormatFromMagicBytes(file: File): String? {
+        return runCatching {
+            val header = ByteArray(16)
+            val read = FileInputStream(file).use { it.read(header) }
+            if (read <= 0) null else detectFormatFromMagicBytes(header, read)
+        }.getOrNull()
+    }
+
+    private fun detectOtherKnownFormat(file: File): String? {
+        return runCatching {
+            val header = ByteArray(16)
+            val read = FileInputStream(file).use { it.read(header) }
+            if (read < 6) return@runCatching null
+            val ascii = String(header, 0, read, Charsets.US_ASCII)
+            when {
+                ascii.startsWith("GIF87a") || ascii.startsWith("GIF89a") -> "GIF"
+                ascii.startsWith("BM") -> "BMP"
+                ascii.startsWith("%PDF") -> "PDF"
+                read >= 12 && ascii.substring(4, 8) == "ftyp" -> {
+                    val brand = ascii.substring(8, 12).lowercase(Locale.US)
+                    if (brand.startsWith("hei") || brand.startsWith("mif") || brand.startsWith("msf")) "HEIC" else "VIDEO/MEDIA"
+                }
+                else -> null
+            }
+        }.getOrNull()
+    }
+
     /**
-     * Immediately removes any temporary camera capture file after decoding into memory.
+     * Immediately removes any temporary processing or camera capture file.
      */
     fun deleteTempFileSafely(file: File?) {
         if (file == null) return
@@ -141,17 +359,15 @@ object PhotoProcessor {
     }
 
     /**
-     * Purges any leftover ephemeral camera captures and legacy history cache directories
-     * so no uploaded or enhanced photos persist inside app storage.
+     * Purges any leftover ephemeral camera captures, decode temp files, and legacy history caches.
      */
     suspend fun wipeEphemeralStorage(context: Context) = withContext(Dispatchers.IO) {
-        runCatching {
-            val captureDir = File(context.cacheDir, "camera_captures")
-            if (captureDir.exists()) captureDir.deleteRecursively()
-        }
-        runCatching {
-            val legacyHistoryDir = File(context.filesDir, "history")
-            if (legacyHistoryDir.exists()) legacyHistoryDir.deleteRecursively()
+        listOf(
+            File(context.cacheDir, "camera_captures"),
+            File(context.cacheDir, "decode_tmp"),
+            File(context.filesDir, "history")
+        ).forEach { dir ->
+            runCatching { if (dir.exists()) dir.deleteRecursively() }
         }
         runCatching {
             val legacyDb = context.getDatabasePath("clarity_hd_history.db")
@@ -159,55 +375,11 @@ object PhotoProcessor {
         }
     }
 
-    fun prepareInputForAi(source: Bitmap): Bitmap {
-        return scaleForMaxEdge(source, MAX_AI_INPUT_EDGE)
-    }
-
     /**
-     * Ensures the enhanced bitmap strictly preserves the original photo's exact aspect ratio
-     * without stretching faces or distorting geometry.
+     * Saves the enhanced photo privately to the phone gallery (Pictures/ClarityHD)
+     * with exact aspect ratio preservation using Catmull-Rom bicubic scaling.
+     * Never overwrites the user's original photo.
      */
-    fun alignToExactAspectRatio(
-        enhanced: Bitmap,
-        originalWidth: Int,
-        originalHeight: Int
-    ): Bitmap {
-        if (originalWidth <= 0 || originalHeight <= 0) return enhanced
-        val targetRatio = originalWidth.toFloat() / originalHeight.toFloat()
-        val currentRatio = enhanced.width.toFloat() / enhanced.height.toFloat()
-        if (abs(targetRatio - currentRatio) < 0.008f) return enhanced
-
-        val cropWidth: Int
-        val cropHeight: Int
-        if (currentRatio > targetRatio) {
-            cropHeight = enhanced.height
-            cropWidth = (cropHeight * targetRatio).roundToInt().coerceIn(1, enhanced.width)
-        } else {
-            cropWidth = enhanced.width
-            cropHeight = (cropWidth / targetRatio).roundToInt().coerceIn(1, enhanced.height)
-        }
-        val left = (enhanced.width - cropWidth) / 2
-        val top = (enhanced.height - cropHeight) / 2
-        return Bitmap.createBitmap(enhanced, left, top, cropWidth, cropHeight)
-    }
-
-    fun scaleToTargetTier(
-        bitmap: Bitmap,
-        originalWidth: Int,
-        originalHeight: Int,
-        tier: QualityTier
-    ): Bitmap {
-        val (targetW, targetH) = tier.targetDimensions(originalWidth, originalHeight)
-        if (bitmap.width == targetW && bitmap.height == targetH) return bitmap
-        val out = Bitmap.createBitmap(targetW, targetH, Bitmap.Config.ARGB_8888)
-        val canvas = Canvas(out)
-        val paint = Paint(Paint.ANTI_ALIAS_FLAG or Paint.FILTER_BITMAP_FLAG or Paint.DITHER_FLAG)
-        val srcRect = Rect(0, 0, bitmap.width, bitmap.height)
-        val dstRect = Rect(0, 0, targetW, targetH)
-        canvas.drawBitmap(bitmap, srcRect, dstRect, paint)
-        return out
-    }
-
     suspend fun saveToGallery(
         context: Context,
         enhancedBitmap: Bitmap,
@@ -217,8 +389,13 @@ object PhotoProcessor {
         format: OutputFormat
     ): Result<SavedExportResult> = withContext(Dispatchers.IO) {
         runCatching {
-            val aligned = alignToExactAspectRatio(enhancedBitmap, originalWidth, originalHeight)
-            val scaled = scaleToTargetTier(aligned, originalWidth, originalHeight, tier)
+            val (targetW, targetH) = tier.targetDimensions(originalWidth, originalHeight)
+            val scaled = if (enhancedBitmap.width == targetW && enhancedBitmap.height == targetH) {
+                enhancedBitmap
+            } else {
+                LocalHdEnhancer.scaleBicubicCatmullRom(enhancedBitmap, targetW, targetH)
+            }
+
             val stamp = SimpleDateFormat("yyyyMMdd_HHmmss", Locale.US).format(Date())
             val displayName = "ClarityHD_${stamp}_${tier.shortLabel}.${format.extension}"
 
@@ -283,8 +460,7 @@ object PhotoProcessor {
 
             val finalWidth = scaled.width
             val finalHeight = scaled.height
-            if (scaled !== aligned && scaled !== enhancedBitmap) scaled.recycle()
-            if (aligned !== enhancedBitmap) aligned.recycle()
+            if (scaled !== enhancedBitmap) scaled.recycle()
 
             val sizeLabel = when {
                 bytesWritten >= 1_048_576L -> String.format(Locale.US, "%.1f MB", bytesWritten / 1_048_576.0)
@@ -326,7 +502,6 @@ object PhotoProcessor {
             luma[i] = 0.299f * r + 0.587f * g + 0.114f * b
         }
 
-        // Laplacian variance for optical sharpness estimate
         var lapSum = 0.0
         var lapSqSum = 0.0
         var noiseSum = 0.0

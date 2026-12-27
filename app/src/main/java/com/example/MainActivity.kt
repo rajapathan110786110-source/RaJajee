@@ -1,6 +1,8 @@
 package com.example
 
 import android.Manifest
+import android.content.ActivityNotFoundException
+import android.content.Intent
 import android.content.pm.PackageManager
 import android.net.Uri
 import android.os.Bundle
@@ -38,7 +40,6 @@ import androidx.compose.ui.platform.LocalContext
 import androidx.core.content.ContextCompat
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import androidx.lifecycle.viewmodel.compose.viewModel
-import com.example.ai.configureAppCheck
 import com.example.media.PhotoProcessor
 import com.example.model.EnhancerScreenState
 import com.example.ui.EnhancerViewModel
@@ -55,10 +56,6 @@ class MainActivity : ComponentActivity() {
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
 
-        // STEP 1: Configure Firebase App Check with launch intent before UI or ViewModels
-        configureAppCheck(this, intent)
-
-        // STEP 2: Dark obsidian edge-to-edge system bars
         enableEdgeToEdge(
             statusBarStyle = SystemBarStyle.dark(android.graphics.Color.TRANSPARENT),
             navigationBarStyle = SystemBarStyle.dark(android.graphics.Color.TRANSPARENT)
@@ -87,13 +84,30 @@ private fun ClarityHDApp(
     val snackbarHostState = remember { SnackbarHostState() }
     var pendingCameraCapture by remember { mutableStateOf<Pair<File, Uri>?>(null) }
 
-    // Zero-permission Android Photo Picker (single photo only, no full gallery access)
-    val galleryLauncher = rememberLauncherForActivityResult(
+    fun handlePickedUri(uri: Uri?) {
+        if (uri == null) return // User cancelled selection gracefully
+        // Best-effort read-grant stability if provider supports persistable permissions
+        runCatching {
+            context.contentResolver.takePersistableUriPermission(
+                uri,
+                Intent.FLAG_GRANT_READ_URI_PERMISSION
+            )
+        }
+        viewModel.onPhotoSelected(uri)
+    }
+
+    // Primary picker: zero-permission Android Photo Picker (single photo only)
+    val photoPickerLauncher = rememberLauncherForActivityResult(
         contract = ActivityResultContracts.PickVisualMedia()
     ) { uri ->
-        if (uri != null) {
-            viewModel.onPhotoSelected(uri)
-        }
+        handlePickedUri(uri)
+    }
+
+    // Fallback picker: Storage Access Framework (Gallery, Google Photos, Files, Downloads)
+    val safDocumentLauncher = rememberLauncherForActivityResult(
+        contract = ActivityResultContracts.OpenDocument()
+    ) { uri ->
+        handlePickedUri(uri)
     }
 
     // Camera capture launcher via ephemeral FileProvider cache file (deleted immediately after decoding)
@@ -124,7 +138,6 @@ private fun ClarityHDApp(
         }
     }
 
-    // Runtime camera permission launcher
     val cameraPermissionLauncher = rememberLauncherForActivityResult(
         contract = ActivityResultContracts.RequestPermission()
     ) { granted ->
@@ -148,9 +161,23 @@ private fun ClarityHDApp(
     }
 
     fun onGalleryClick() {
-        galleryLauncher.launch(
-            PickVisualMediaRequest(ActivityResultContracts.PickVisualMedia.ImageOnly)
-        )
+        try {
+            photoPickerLauncher.launch(
+                PickVisualMediaRequest(ActivityResultContracts.PickVisualMedia.ImageOnly)
+            )
+        } catch (_: ActivityNotFoundException) {
+            runCatching {
+                safDocumentLauncher.launch(arrayOf("image/jpeg", "image/png", "image/webp", "image/*"))
+            }.onFailure {
+                viewModel.showMessage(context.getString(R.string.error_picker_unavailable))
+            }
+        } catch (_: Exception) {
+            runCatching {
+                safDocumentLauncher.launch(arrayOf("image/jpeg", "image/png", "image/webp", "image/*"))
+            }.onFailure {
+                viewModel.showMessage(context.getString(R.string.error_picker_unavailable))
+            }
+        }
     }
 
     LaunchedEffect(snackbarMessage) {
