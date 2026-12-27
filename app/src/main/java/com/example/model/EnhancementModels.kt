@@ -86,9 +86,7 @@ enum class ComparisonMode {
 
 enum class AdjustmentCategory {
     FACE,
-    CORE,
-    COLOR,
-    DETAIL
+    COLOR
 }
 
 enum class EnhancementStage {
@@ -105,52 +103,40 @@ enum class EnhancementStage {
 @Immutable
 data class ManualAdjustments(
     val skinTone: Int = 0,           // 0..100% (natural correction, uneven tone, color cast reduction)
-    val skinWarmth: Int = 0,         // -100..+100 (optional fine warmth inside skin regions)
-    val skinBrightness: Int = 0,     // -100..+100 (optional subtle brighten/darken inside skin regions)
     val beauty: Int = 0,             // 0..100% (Face Beauty: smoothing, acne/spot reduction, texture kept)
+    val skinSmoothness: Int = 0,     // 0..100%
+    val brightness: Int = 0,         // -100..+100 (global Brightness inside Beauty tab)
     val faceBrightness: Int = 0,     // 0..100% (gentle natural brightness lift on face/skin)
     val faceDetails: Int = 0,        // 0..100% (micro-detail & natural facial texture clarity)
     val eyeEnhancement: Int = 0,     // 0..100% (eye clarity, iris contrast & catchlight crispness)
     val teethWhitening: Int = 0,     // 0..100% (reduces yellow cast & brightens tooth-like highlights)
     val darkCircleRemoval: Int = 0,  // 0..100% (lifts soft under-eye shadow troughs naturally)
-    val brightness: Int = 0,         // -100..+100
-    val contrast: Int = 0,           // -100..+100
-    val sharpness: Int = 0,          // -100..+100
     val saturation: Int = 0,         // -100..+100
     val warmth: Int = 0,             // -100..+100
     val highlights: Int = 0,         // -100..+100
-    val shadows: Int = 0,            // -100..+100
-    val denoise: Int = 0,            // 0..100%
-    val skinSmoothness: Int = 0      // 0..100%
+    val shadows: Int = 0             // -100..+100
 ) {
     val isIdentity: Boolean
         get() = skinTone == 0 &&
-            skinWarmth == 0 &&
-            skinBrightness == 0 &&
             beauty == 0 &&
+            skinSmoothness == 0 &&
+            brightness == 0 &&
             faceBrightness == 0 &&
             faceDetails == 0 &&
             eyeEnhancement == 0 &&
             teethWhitening == 0 &&
             darkCircleRemoval == 0 &&
-            brightness == 0 &&
-            contrast == 0 &&
-            sharpness == 0 &&
             saturation == 0 &&
             warmth == 0 &&
             highlights == 0 &&
-            shadows == 0 &&
-            denoise == 0 &&
-            skinSmoothness == 0
+            shadows == 0
 
     val activeCount: Int
         get() = listOf(
-            skinTone, skinWarmth, skinBrightness,
-            beauty, faceBrightness, faceDetails,
-            eyeEnhancement, teethWhitening, darkCircleRemoval,
-            brightness, contrast, sharpness,
-            saturation, warmth, highlights, shadows,
-            denoise, skinSmoothness
+            skinTone, beauty, skinSmoothness, brightness,
+            faceBrightness, faceDetails, eyeEnhancement,
+            teethWhitening, darkCircleRemoval,
+            saturation, warmth, highlights, shadows
         ).count { it != 0 }
 
     val beautyLevelLabel: String
@@ -170,9 +156,6 @@ data class ManualAdjustments(
             else -> "Full Correction"
         }
 
-    val hasSkinToneEdits: Boolean
-        get() = skinTone != 0 || skinWarmth != 0 || skinBrightness != 0
-
     companion object {
         val DEFAULT = ManualAdjustments()
 
@@ -184,9 +167,7 @@ data class ManualAdjustments(
             faceDetails = 30,
             eyeEnhancement = 25,
             teethWhitening = 15,
-            darkCircleRemoval = 22,
-            sharpness = 20,
-            contrast = 12
+            darkCircleRemoval = 22
         )
 
         val CLEAR_HD_BEAUTY = ManualAdjustments(
@@ -197,9 +178,7 @@ data class ManualAdjustments(
             faceDetails = 55,
             eyeEnhancement = 45,
             teethWhitening = 25,
-            darkCircleRemoval = 40,
-            sharpness = 38,
-            contrast = 20
+            darkCircleRemoval = 40
         )
     }
 }

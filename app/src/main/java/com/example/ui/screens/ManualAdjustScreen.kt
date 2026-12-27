@@ -399,44 +399,28 @@ fun ManualAdjustScreen(
                     .fillMaxWidth()
                     .padding(top = 10.dp)
             ) {
-                // Category Tabs: Beauty / Core / Color / Detail
+                // Category Tabs: Beauty / Color
                 Row(
                     modifier = Modifier
                         .fillMaxWidth()
-                        .padding(horizontal = 12.dp),
-                    horizontalArrangement = Arrangement.spacedBy(6.dp)
+                        .padding(horizontal = 16.dp),
+                    horizontalArrangement = Arrangement.spacedBy(10.dp)
                 ) {
                     CategoryTabPill(
                         label = stringResource(R.string.adjust_tab_face),
                         selected = selectedCategory == AdjustmentCategory.FACE,
                         onClick = { selectedCategory = AdjustmentCategory.FACE },
                         modifier = Modifier
-                            .weight(1.1f)
+                            .weight(1f)
                             .testTag("adjust_tab_face")
-                    )
-                    CategoryTabPill(
-                        label = stringResource(R.string.adjust_tab_core),
-                        selected = selectedCategory == AdjustmentCategory.CORE,
-                        onClick = { selectedCategory = AdjustmentCategory.CORE },
-                        modifier = Modifier
-                            .weight(0.95f)
-                            .testTag("adjust_tab_core")
                     )
                     CategoryTabPill(
                         label = stringResource(R.string.adjust_tab_color),
                         selected = selectedCategory == AdjustmentCategory.COLOR,
                         onClick = { selectedCategory = AdjustmentCategory.COLOR },
                         modifier = Modifier
-                            .weight(0.95f)
-                            .testTag("adjust_tab_color")
-                    )
-                    CategoryTabPill(
-                        label = stringResource(R.string.adjust_tab_detail),
-                        selected = selectedCategory == AdjustmentCategory.DETAIL,
-                        onClick = { selectedCategory = AdjustmentCategory.DETAIL },
-                        modifier = Modifier
                             .weight(1f)
-                            .testTag("adjust_tab_detail")
+                            .testTag("adjust_tab_color")
                     )
                 }
 
@@ -636,35 +620,6 @@ fun ManualAdjustScreen(
                                 onFinish = onFinishGesture,
                                 onReset = { onResetSingle { it.copy(darkCircleRemoval = 0) } }
                             )
-                            val sharpenPos = adj.sharpness.coerceIn(0, 100)
-                            AdjustmentSliderRow(
-                                label = stringResource(R.string.adjust_sharpen_short),
-                                value = sharpenPos,
-                                valueRange = 0f..100f,
-                                formattedValue = "$sharpenPos",
-                                testTag = "slider_beauty_sharpen",
-                                showInlineReset = true,
-                                onBegin = onBeginGesture,
-                                onValueChange = { v -> onUpdateAdjustment { it.copy(sharpness = v) } },
-                                onFinish = onFinishGesture,
-                                onReset = { onResetSingle { it.copy(sharpness = 0) } }
-                            )
-                            val contrastPos = adj.contrast.coerceIn(0, 100)
-                            AdjustmentSliderRow(
-                                label = stringResource(R.string.adjust_contrast),
-                                value = contrastPos,
-                                valueRange = 0f..100f,
-                                formattedValue = "$contrastPos",
-                                testTag = "slider_beauty_contrast",
-                                showInlineReset = true,
-                                onBegin = onBeginGesture,
-                                onValueChange = { v -> onUpdateAdjustment { it.copy(contrast = v) } },
-                                onFinish = onFinishGesture,
-                                onReset = { onResetSingle { it.copy(contrast = 0) } }
-                            )
-                        }
-
-                        AdjustmentCategory.CORE -> {
                             AdjustmentSliderRow(
                                 label = stringResource(R.string.adjust_brightness),
                                 value = adj.brightness,
@@ -676,30 +631,6 @@ fun ManualAdjustScreen(
                                 onValueChange = { v -> onUpdateAdjustment { it.copy(brightness = v) } },
                                 onFinish = onFinishGesture,
                                 onReset = { onResetSingle { it.copy(brightness = 0) } }
-                            )
-                            AdjustmentSliderRow(
-                                label = stringResource(R.string.adjust_contrast),
-                                value = adj.contrast,
-                                valueRange = -100f..100f,
-                                formattedValue = formatSigned(adj.contrast),
-                                testTag = "slider_contrast",
-                                showInlineReset = true,
-                                onBegin = onBeginGesture,
-                                onValueChange = { v -> onUpdateAdjustment { it.copy(contrast = v) } },
-                                onFinish = onFinishGesture,
-                                onReset = { onResetSingle { it.copy(contrast = 0) } }
-                            )
-                            AdjustmentSliderRow(
-                                label = stringResource(R.string.adjust_sharpness),
-                                value = adj.sharpness,
-                                valueRange = -100f..100f,
-                                formattedValue = formatSigned(adj.sharpness),
-                                testTag = "slider_sharpness",
-                                showInlineReset = true,
-                                onBegin = onBeginGesture,
-                                onValueChange = { v -> onUpdateAdjustment { it.copy(sharpness = v) } },
-                                onFinish = onFinishGesture,
-                                onReset = { onResetSingle { it.copy(sharpness = 0) } }
                             )
                         }
 
@@ -751,45 +682,6 @@ fun ManualAdjustScreen(
                                 onValueChange = { v -> onUpdateAdjustment { it.copy(shadows = v) } },
                                 onFinish = onFinishGesture,
                                 onReset = { onResetSingle { it.copy(shadows = 0) } }
-                            )
-                        }
-
-                        AdjustmentCategory.DETAIL -> {
-                            AdjustmentSliderRow(
-                                label = stringResource(R.string.adjust_denoise),
-                                value = adj.denoise,
-                                valueRange = 0f..100f,
-                                formattedValue = "${adj.denoise}%",
-                                testTag = "slider_denoise",
-                                showInlineReset = true,
-                                onBegin = onBeginGesture,
-                                onValueChange = { v -> onUpdateAdjustment { it.copy(denoise = v) } },
-                                onFinish = onFinishGesture,
-                                onReset = { onResetSingle { it.copy(denoise = 0) } }
-                            )
-                            AdjustmentSliderRow(
-                                label = stringResource(R.string.adjust_skin_warmth),
-                                value = adj.skinWarmth,
-                                valueRange = -100f..100f,
-                                formattedValue = formatSigned(adj.skinWarmth),
-                                testTag = "slider_skin_warmth",
-                                showInlineReset = true,
-                                onBegin = onBeginGesture,
-                                onValueChange = { v -> onUpdateAdjustment { it.copy(skinWarmth = v) } },
-                                onFinish = onFinishGesture,
-                                onReset = { onResetSingle { it.copy(skinWarmth = 0) } }
-                            )
-                            AdjustmentSliderRow(
-                                label = stringResource(R.string.adjust_skin_brightness),
-                                value = adj.skinBrightness,
-                                valueRange = -100f..100f,
-                                formattedValue = formatSigned(adj.skinBrightness),
-                                testTag = "slider_skin_brightness",
-                                showInlineReset = true,
-                                onBegin = onBeginGesture,
-                                onValueChange = { v -> onUpdateAdjustment { it.copy(skinBrightness = v) } },
-                                onFinish = onFinishGesture,
-                                onReset = { onResetSingle { it.copy(skinBrightness = 0) } }
                             )
                             Spacer(modifier = Modifier.height(4.dp))
                             Text(

@@ -14,16 +14,10 @@ import kotlin.math.roundToInt
  * Strictly preserves facial geometry, identity, eyes, nose, lips, jawline, beard, hair,
  * clothes, and background — zero warping, zero AI regeneration, zero cloud uploads.
  *
- * Supported independent controls:
- * - Skin Tone (0..100%), Skin Warmth (-100..+100), Skin Brighten/Darken (-100..+100)
- * - Beauty (0..100%): edge-preserving smoothing, pimple/acne/spot reduction, texture kept
- * - Skin Smoothness (0..100%): dedicated bilateral skin softening
- * - Face Brightness (0..100%): gentle skin-masked luminance lift with highlight guard
- * - Face Details (0..100%): multi-scale natural facial micro-detail & pore/lash clarity
- * - Eye Enhancement (0..100%): crisp iris/catchlight contrast within warm face context
- * - Teeth Whitening (0..100%): reduces yellow cast in bright tooth-like pixels inside lip context
- * - Dark Circle Removal (0..100%): softens under-eye shadow troughs & bluish cast
- * - Brightness, Contrast, Sharpness, Saturation, Warmth, Highlights, Shadows, Denoise
+ * Active controls:
+ * - Beauty tab: Beauty, Skin Smoothness, Skin Tone, Brightness, Face Brightness,
+ *   Face Details, Eye Enhancement, Teeth Whitening, Dark Circle Removal
+ * - Color tab: Saturation, Warmth, Highlights, Shadows
  */
 class AdjustmentSession(
     source: Bitmap,
@@ -41,17 +35,14 @@ class AdjustmentSession(
     private val baseCr: FloatArray
     private val skinMask: FloatArray
 
-    // User's own natural weighted skin chroma (never shifts complexion toward an arbitrary preset)
     private val hasSkinBaseline: Boolean
     private val skinBaselineCb: Float
     private val skinBaselineCr: Float
 
-    // Lazy cached spatial filters so dragging sliders stays fast and responsive
     private var cachedSmoothR: FloatArray? = null
     private var cachedSmoothG: FloatArray? = null
     private var cachedSmoothB: FloatArray? = null
     private var cachedBlurLuma: FloatArray? = null
-    private var cachedStrongBlurLuma: FloatArray? = null
     private var cachedWideBlurLuma: FloatArray? = null
     private var cachedWideBlurCb: FloatArray? = null
     private var cachedWideBlurCr: FloatArray? = null
@@ -129,27 +120,23 @@ class AdjustmentSession(
             return Bitmap.createBitmap(basePixels, width, height, Bitmap.Config.ARGB_8888)
         }
 
-        val needsDenoiseOrSkin = adj.denoise > 0 ||
-            adj.skinSmoothness > 0 ||
+        val needsSkinBilateral = adj.skinSmoothness > 0 ||
             adj.beauty > 0 ||
             adj.darkCircleRemoval > 0
-        if (needsDenoiseOrSkin && cachedSmoothR == null) {
+        if (needsSkinBilateral && cachedSmoothR == null) {
             ensureBilateralCache()
         }
         val smoothR = cachedSmoothR
         val smoothG = cachedSmoothG
         val smoothB = cachedSmoothB
 
-        val needsFineBlur = adj.sharpness != 0 ||
-            adj.beauty > 0 ||
+        val needsFineBlur = adj.beauty > 0 ||
             adj.faceDetails > 0 ||
             adj.eyeEnhancement > 0
         if (needsFineBlur && cachedBlurLuma == null) {
             cachedBlurLuma = separableBoxBlur(baseLuma, width, height, radius = 1)
-            cachedStrongBlurLuma = separableBoxBlur(baseLuma, width, height, radius = 2)
         }
         val blurLuma = cachedBlurLuma
-        val softBlurLuma = cachedStrongBlurLuma
 
         val needsWideBlur = adj.skinTone > 0 ||
             adj.beauty > 0 ||
@@ -168,26 +155,20 @@ class AdjustmentSession(
         val wideBlurCr = cachedWideBlurCr
         val wideSkinMask = cachedWideSkinMask
 
-        // Normalized control factors
         val skinToneAmt = adj.skinTone / 100f
-        val skinWarmthShift = adj.skinWarmth * 0.30f
-        val skinBrightnessShift = adj.skinBrightness * 0.38f
         val faceBrightnessAmt = adj.faceBrightness / 100f
         val faceDetailsAmt = adj.faceDetails / 100f
         val eyeAmt = adj.eyeEnhancement / 100f
         val teethAmt = adj.teethWhitening / 100f
         val darkCircleAmt = adj.darkCircleRemoval / 100f
-        val denoiseAmt = adj.denoise / 100f
         val skinAmt = adj.skinSmoothness / 100f
         val beautyAmt = adj.beauty / 100f
 
         val brightnessOffset = adj.brightness * 0.78f
-        val contrastFactor = (1f + (adj.contrast / 100f) * 0.65f).coerceIn(0.35f, 1.85f)
         val satFactor = (1f + (adj.saturation / 100f)).coerceIn(0f, 2.2f)
         val warmthShift = adj.warmth * 0.36f
         val highlightsAmt = adj.highlights / 100f
         val shadowsAmt = adj.shadows / 100f
-        val sharpnessAmt = adj.sharpness / 100f
 
         val outPixels = IntArray(count)
         for (i in 0 until count) {
@@ -201,13 +182,11 @@ class AdjustmentSession(
             val mask = skinMask[i]
             val localSkinCtx = wideSkinMask?.get(i) ?: mask
 
-            // 1. Edge-preserving Denoise + Skin Smoothness + Face Beauty base smoothing
-            if (needsDenoiseOrSkin && smoothR != null && smoothG != null && smoothB != null) {
+            // 1. Edge-preserving Skin Smoothness & Beauty base smoothing
+            if (needsSkinBilateral && smoothR != null && smoothG != null && smoothB != null) {
                 val beautySmoothWeight = mask * (beautyAmt * 0.74f)
                 val skinSmoothWeight = mask * (skinAmt * 0.88f)
-                val globalDenoiseWeight = denoiseAmt * 0.75f
-                val totalSmooth = maxOf(globalDenoiseWeight, maxOf(skinSmoothWeight, beautySmoothWeight))
-                    .coerceIn(0f, 0.94f)
+                val totalSmooth = maxOf(skinSmoothWeight, beautySmoothWeight).coerceIn(0f, 0.94f)
                 if (totalSmooth > 0.001f) {
                     val inv = 1f - totalSmooth
                     r = r * inv + smoothR[i] * totalSmooth
@@ -216,57 +195,34 @@ class AdjustmentSession(
                 }
             }
 
-            // 2. Skin Tone Control (100% independent, strictly preserves user's natural complexion)
-            if (mask > 0.01f && (skinToneAmt > 0f || skinWarmthShift != 0f || skinBrightnessShift != 0f)) {
-                if (skinToneAmt > 0f && wideBlurCb != null && wideBlurCr != null) {
-                    val curY = 0.299f * r + 0.587f * g + 0.114f * b
-                    var curCb = 128f - 0.168736f * r - 0.331264f * g + 0.5f * b
-                    var curCr = 128f + 0.5f * r - 0.418688f * g - 0.081312f * b
+            // 2. Skin Tone Correction (levels uneven tone & reduces casts; never auto-whitens)
+            if (mask > 0.01f && skinToneAmt > 0f && wideBlurCb != null && wideBlurCr != null) {
+                val curY = 0.299f * r + 0.587f * g + 0.114f * b
+                var curCb = 128f - 0.168736f * r - 0.331264f * g + 0.5f * b
+                var curCr = 128f + 0.5f * r - 0.418688f * g - 0.081312f * b
 
-                    val localEvenWeight = (mask * skinToneAmt * 0.55f).coerceIn(0f, 0.65f)
-                    curCb += (wideBlurCb[i] - curCb) * localEvenWeight
-                    curCr += (wideBlurCr[i] - curCr) * localEvenWeight
+                val localEvenWeight = (mask * skinToneAmt * 0.55f).coerceIn(0f, 0.65f)
+                curCb += (wideBlurCb[i] - curCb) * localEvenWeight
+                curCr += (wideBlurCr[i] - curCr) * localEvenWeight
 
-                    if (hasSkinBaseline) {
-                        val cbDev = curCb - skinBaselineCb
-                        val crDev = curCr - skinBaselineCr
-                        val castStrength = (mask * skinToneAmt * 0.38f).coerceIn(0f, 0.45f)
-                        if (abs(cbDev) > 3f) curCb -= (cbDev - cbDev.coerceIn(-3f, 3f)) * castStrength
-                        if (abs(crDev) > 3f) curCr -= (crDev - crDev.coerceIn(-3f, 3f)) * castStrength
-                    }
-
-                    r = curY + 1.402f * (curCr - 128f)
-                    g = curY - 0.344136f * (curCb - 128f) - 0.714136f * (curCr - 128f)
-                    b = curY + 1.772f * (curCb - 128f)
+                if (hasSkinBaseline) {
+                    val cbDev = curCb - skinBaselineCb
+                    val crDev = curCr - skinBaselineCr
+                    val castStrength = (mask * skinToneAmt * 0.38f).coerceIn(0f, 0.45f)
+                    if (abs(cbDev) > 3f) curCb -= (cbDev - cbDev.coerceIn(-3f, 3f)) * castStrength
+                    if (abs(crDev) > 3f) curCr -= (crDev - crDev.coerceIn(-3f, 3f)) * castStrength
                 }
 
-                if (skinWarmthShift != 0f) {
-                    val ws = mask * skinWarmthShift
-                    r += ws
-                    g += ws * 0.16f
-                    b -= ws
-                }
-
-                if (skinBrightnessShift != 0f) {
-                    val curY = (0.299f * r + 0.587f * g + 0.114f * b).coerceIn(0f, 255f)
-                    val highlightGuard = if (skinBrightnessShift > 0f) {
-                        (1f - (curY / 255f) * 0.45f).coerceIn(0.45f, 1f)
-                    } else {
-                        (0.55f + (curY / 255f) * 0.45f).coerceIn(0.55f, 1f)
-                    }
-                    val deltaY = mask * skinBrightnessShift * highlightGuard
-                    r += deltaY
-                    g += deltaY
-                    b += deltaY
-                }
+                r = curY + 1.402f * (curCr - 128f)
+                g = curY - 0.344136f * (curCb - 128f) - 0.714136f * (curCr - 128f)
+                b = curY + 1.772f * (curCb - 128f)
             }
 
-            // 3. Face Beauty Bar (natural texture kept, pimple/acne/spot reduction, subtle glow)
+            // 3. Face Beauty (natural texture preserved, pimple/acne/spot reduction, gentle glow)
             if (beautyAmt > 0f && blurLuma != null && wideBlurLuma != null && wideBlurCb != null && wideBlurCr != null) {
                 val wideL = wideBlurLuma[i]
 
                 if (mask > 0.02f) {
-                    // 3a. Preserve realistic skin micro-texture so smoothed skin never looks plastic
                     val fineTex = (origY - blurLuma[i]).coerceIn(-10f, 10f)
                     val texPreserve = mask * (0.36f - 0.12f * beautyAmt).coerceAtLeast(0.18f) * beautyAmt
                     val texAdd = fineTex * texPreserve
@@ -274,7 +230,6 @@ class AdjustmentSession(
                     g += texAdd
                     b += texAdd
 
-                    // 3b. Pimple, acne & minor spot reduction (skips sharp dark eyes, lashes & beard)
                     if (origY > 56f) {
                         val smoothL = if (smoothR != null && smoothG != null && smoothB != null) {
                             0.299f * smoothR[i] + 0.587f * smoothG[i] + 0.114f * smoothB[i]
@@ -284,7 +239,6 @@ class AdjustmentSession(
                         val edgeMag = abs(origY - smoothL)
                         val localDark = wideL - origY
 
-                        // Dark minor spot attenuation (gentle; dedicated Dark Circle slider handles stronger lift)
                         if (localDark in 5f..36f && edgeMag < 34f && mask > 0.2f) {
                             val spotFactor = ((localDark - 5f) / 18f).coerceIn(0f, 1f) *
                                 (1f - ((localDark - 24f) / 14f).coerceIn(0f, 1f))
@@ -294,7 +248,6 @@ class AdjustmentSession(
                             b += lift * 0.95f
                         }
 
-                        // Reddish pimple/acne blemish neutralization relative to local surrounding skin
                         val localRedSpike = origCr - wideBlurCr[i]
                         if (localRedSpike > 3.8f && edgeMag < 38f && mask > 0.2f) {
                             val spotWeight = (((localRedSpike - 3.8f) / 12f).coerceIn(0f, 1f) * mask * beautyAmt * 0.72f)
@@ -313,7 +266,6 @@ class AdjustmentSession(
                     b += radiance * 0.94f
                 }
 
-                // Subtle clarity on structural edges (eyes/brows/lips stay crisp, zero reshaping)
                 val midDetail = (origY - blurLuma[i]).coerceIn(-16f, 16f)
                 if (abs(midDetail) > 3.5f && mask < 0.6f) {
                     val clarityBoost = midDetail * beautyAmt * 0.22f
@@ -323,7 +275,7 @@ class AdjustmentSession(
                 }
             }
 
-            // 4. Dedicated Face Brightness (0..100%, natural skin-masked lift with highlight guard)
+            // 4. Dedicated Face Brightness (0..100%, skin-masked lift with highlight guard)
             if (faceBrightnessAmt > 0f && mask > 0.02f) {
                 val curY = (0.299f * r + 0.587f * g + 0.114f * b).coerceIn(0f, 255f)
                 val shoulder = (1f - (curY / 255f) * 0.52f).coerceIn(0.42f, 1f)
@@ -333,7 +285,7 @@ class AdjustmentSession(
                 b += lift
             }
 
-            // 5. Dedicated Dark Circle Removal (0..100%, lifts soft under-eye shadow troughs & cool cast)
+            // 5. Dedicated Dark Circle Removal (0..100%)
             if (darkCircleAmt > 0f && wideBlurLuma != null && wideBlurCb != null && wideBlurCr != null) {
                 val localDark = wideBlurLuma[i] - origY
                 if (mask > 0.12f && origY > 46f && localDark in 5f..48f) {
@@ -352,7 +304,6 @@ class AdjustmentSession(
                         g += lift * 1.0f
                         b += lift * 0.90f
 
-                        // Neutralize faint bluish/purple under-eye tint softly toward surrounding skin chroma
                         if (origCb > wideBlurCb[i] + 1.5f) {
                             val blueDelta = (origCb - wideBlurCb[i]) * dcWeight * 0.55f
                             b -= blueDelta * 1.4f
@@ -362,12 +313,11 @@ class AdjustmentSession(
                 }
             }
 
-            // 6. Dedicated Face Details (0..100%, Remini-style natural micro-detail & feature clarity)
+            // 6. Dedicated Face Details (0..100%)
             if (faceDetailsAmt > 0f && blurLuma != null && wideBlurLuma != null) {
                 val fine = origY - blurLuma[i]
                 val coredFine = if (abs(fine) > 1.2f) fine.coerceIn(-20f, 20f) else 0f
                 val broad = (origY - wideBlurLuma[i]).coerceIn(-14f, 14f)
-                // Boosts real existing detail cleanly across face, brows, lashes & subtle pore structure
                 val contextWeight = (0.35f + 0.65f * localSkinCtx.coerceIn(0f, 1f))
                 val detailDelta = (coredFine * 1.05f + broad * 0.28f) * faceDetailsAmt * contextWeight
                 r += detailDelta
@@ -375,13 +325,12 @@ class AdjustmentSession(
                 b += detailDelta
             }
 
-            // 7. Dedicated Eye Enhancement (0..100%, iris clarity, lash crispness & natural catchlight)
+            // 7. Dedicated Eye Enhancement (0..100%)
             if (eyeAmt > 0f && blurLuma != null && wideBlurLuma != null && localSkinCtx > 0.14f) {
                 val chroma = hypot(origCb - 128f, origCr - 128f)
                 val fine = origY - blurLuma[i]
                 val isEyeRegion = mask < 0.72f || abs(origY - wideBlurLuma[i]) > 8f
                 if (isEyeRegion) {
-                    // Catchlight & sclera gentle brighten (bright low-saturation pixels inside face context)
                     if (origY > 152f && chroma < 30f && origY > wideBlurLuma[i] + 8f) {
                         val scleraW = ((origY - 152f) / 65f).coerceIn(0f, 1f) *
                             (1f - (chroma / 30f)).coerceIn(0f, 1f) *
@@ -391,7 +340,6 @@ class AdjustmentSession(
                         g += boost * 1.0f
                         b += boost * 1.06f
                     }
-                    // Iris / pupil / lash micro-contrast & clarity (zero reshaping or enlarging)
                     if (origY < 138f && abs(fine) > 2.5f) {
                         val eyeDetail = fine.coerceIn(-22f, 22f) * eyeAmt * 0.85f * localSkinCtx.coerceIn(0.35f, 1f)
                         r += eyeDetail
@@ -401,7 +349,7 @@ class AdjustmentSession(
                 }
             }
 
-            // 8. Dedicated Teeth Whitening (0..100%, bright neutral/yellowish teeth inside warm lip context)
+            // 8. Dedicated Teeth Whitening (0..100%)
             if (teethAmt > 0f && wideBlurCr != null) {
                 val chroma = hypot(origCb - 128f, origCr - 128f)
                 val warmFaceOrLipContext = wideBlurCr[i] > 140f && localSkinCtx > 0.12f
@@ -415,7 +363,6 @@ class AdjustmentSession(
                     val yellowFactor = ((origCr - origCb) + 18f) / 36f
                     val toothW = (lumaW * yellowFactor.coerceIn(0.25f, 1f) * teethAmt).coerceIn(0f, 1f)
 
-                    // Gently reduce yellow cast by nudging Cb toward neutral & lifting luminance slightly
                     val curY = 0.299f * r + 0.587f * g + 0.114f * b
                     val shoulder = (1f - (curY / 255f) * 0.55f).coerceIn(0.35f, 1f)
                     val brightLift = toothW * 18f * shoulder
@@ -426,14 +373,14 @@ class AdjustmentSession(
                 }
             }
 
-            // 9. Global Brightness
+            // 9. Brightness (-100..+100)
             if (brightnessOffset != 0f) {
                 r += brightnessOffset
                 g += brightnessOffset
                 b += brightnessOffset
             }
 
-            // 10. Global Highlights & Shadows
+            // 10. Highlights & Shadows
             if (highlightsAmt != 0f || shadowsAmt != 0f) {
                 val curLuma = (0.299f * r + 0.587f * g + 0.114f * b).coerceIn(0f, 255f)
                 var delta = 0f
@@ -450,41 +397,19 @@ class AdjustmentSession(
                 b += delta
             }
 
-            // 11. Global Contrast
-            if (adj.contrast != 0) {
-                r = (r - 128f) * contrastFactor + 128f
-                g = (g - 128f) * contrastFactor + 128f
-                b = (b - 128f) * contrastFactor + 128f
-            }
-
-            // 12. Global Warmth
+            // 11. Warmth
             if (warmthShift != 0f) {
                 r += warmthShift
                 g += warmthShift * 0.18f
                 b -= warmthShift
             }
 
-            // 13. Global Saturation
+            // 12. Saturation
             if (adj.saturation != 0) {
                 val lum = 0.299f * r + 0.587f * g + 0.114f * b
                 r = lum + (r - lum) * satFactor
                 g = lum + (g - lum) * satFactor
                 b = lum + (b - lum) * satFactor
-            }
-
-            // 14. Global Sharpness (-100 softens smoothly; +100 applies halo-limited unsharp mask)
-            if (sharpnessAmt != 0f && blurLuma != null && softBlurLuma != null) {
-                val sharpDelta = if (sharpnessAmt > 0f) {
-                    val detail = (origY - blurLuma[i])
-                    val cored = if (abs(detail) > 1.4f) detail else 0f
-                    (cored * sharpnessAmt * 1.45f).coerceIn(-38f, 38f)
-                } else {
-                    val soften = (softBlurLuma[i] - origY)
-                    soften * (-sharpnessAmt) * 0.85f
-                }
-                r += sharpDelta
-                g += sharpDelta
-                b += sharpDelta
             }
 
             val ri = r.roundToInt().coerceIn(0, 255)
