@@ -297,8 +297,15 @@ fun PhotoReadyScreen(
                                 horizontalAlignment = Alignment.CenterHorizontally,
                                 verticalArrangement = Arrangement.spacedBy(3.dp)
                             ) {
+                                val realBadge = QualityTier.resolutionBadgeFor(targetW, targetH)
+                                val displayLabel = when {
+                                    QualityTier.isTrue4K(targetW, targetH) -> "4K"
+                                    tier == QualityTier.UHD_4K -> "High Res"
+                                    realBadge != null -> realBadge
+                                    else -> tier.shortLabel
+                                }
                                 Text(
-                                    text = tier.label,
+                                    text = displayLabel,
                                     style = MaterialTheme.typography.titleSmall.copy(
                                         fontWeight = FontWeight.Bold
                                     ),

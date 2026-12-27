@@ -397,7 +397,10 @@ object PhotoProcessor {
             }
 
             val stamp = SimpleDateFormat("yyyyMMdd_HHmmss", Locale.US).format(Date())
-            val displayName = "ClarityHD_${stamp}_${tier.shortLabel}.${format.extension}"
+            val realTag = QualityTier.resolutionBadgeFor(scaled.width, scaled.height)
+                ?.replace(" ", "")
+                ?: "${scaled.width}x${scaled.height}"
+            val displayName = "ClarityHD_${stamp}_${realTag}.${format.extension}"
 
             val compressFormat = when (format) {
                 OutputFormat.JPG -> Bitmap.CompressFormat.JPEG

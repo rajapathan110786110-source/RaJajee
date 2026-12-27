@@ -48,6 +48,7 @@ import com.example.ui.screens.ComparisonScreen
 import com.example.ui.screens.EnhancingScreen
 import com.example.ui.screens.ErrorScreen
 import com.example.ui.screens.HomeScreen
+import com.example.ui.screens.ManualAdjustScreen
 import com.example.ui.screens.PhotoReadyScreen
 import com.example.ui.theme.ClarityHDTheme
 import java.io.File
@@ -234,10 +235,27 @@ private fun ClarityHDApp(
                             state = state,
                             comparisonMode = comparisonMode,
                             onModeChange = viewModel::setComparisonMode,
+                            onAdjustClick = viewModel::openManualAdjust,
                             onSaveClick = { viewModel.setShowExportSheet(true) },
                             onEnhanceAgain = viewModel::startEnhancement,
                             onNewPhoto = viewModel::goHome,
                             onBack = viewModel::returnToReadyOrHome
+                        )
+                    }
+
+                    is EnhancerScreenState.Adjusting -> {
+                        ManualAdjustScreen(
+                            state = state,
+                            onBeginGesture = viewModel::beginAdjustmentGesture,
+                            onUpdateAdjustment = viewModel::updateAdjustment,
+                            onFinishGesture = viewModel::finishAdjustmentGesture,
+                            onResetSingle = viewModel::resetSingleAdjustment,
+                            onUndo = viewModel::undoAdjustment,
+                            onRedo = viewModel::redoAdjustment,
+                            onResetAll = viewModel::resetAllAdjustments,
+                            onApply = viewModel::applyAdjustments,
+                            onSaveClick = { viewModel.setShowExportSheet(true) },
+                            onBack = viewModel::cancelAdjustments
                         )
                     }
 
@@ -264,13 +282,18 @@ private fun ClarityHDApp(
         }
     }
 
-    val compareState = screenState as? EnhancerScreenState.Comparing
-    if (showExportSheet && compareState != null) {
+    val exportParams = when (val s = screenState) {
+        is EnhancerScreenState.Comparing -> s.originalMetrics to s.tier
+        is EnhancerScreenState.Adjusting -> s.originalMetrics to s.tier
+        else -> null
+    }
+    if (showExportSheet && exportParams != null) {
+        val (metrics, currentTier) = exportParams
         ExportBottomSheet(
-            originalWidth = compareState.originalMetrics.width,
-            originalHeight = compareState.originalMetrics.height,
-            aspectRatioLabel = compareState.originalMetrics.aspectRatioLabel,
-            initialTier = compareState.tier,
+            originalWidth = metrics.width,
+            originalHeight = metrics.height,
+            aspectRatioLabel = metrics.aspectRatioLabel,
+            initialTier = currentTier,
             isExporting = isExporting,
             onDismiss = { viewModel.setShowExportSheet(false) },
             onConfirmSave = { tier, format ->

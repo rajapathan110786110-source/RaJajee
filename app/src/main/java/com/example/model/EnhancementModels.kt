@@ -31,16 +31,40 @@ enum class QualityTier(
     );
 
     /**
-     * Computes exact output dimensions preserving the original aspect ratio.
+     * Computes exact output dimensions preserving the original aspect ratio and orientation.
+     * Never silently downscales a photo whose original resolution already exceeds this tier.
      */
     fun targetDimensions(originalWidth: Int, originalHeight: Int): Pair<Int, Int> {
         if (originalWidth <= 0 || originalHeight <= 0) return longEdgePx to longEdgePx
         val longEdge = maxOf(originalWidth, originalHeight)
-        val targetLong = maxOf(longEdgePx, minOf(longEdge, longEdgePx))
+        val targetLong = maxOf(longEdge, longEdgePx).coerceAtMost(MAX_EXPORT_LONG_EDGE)
         val scale = targetLong.toDouble() / longEdge.toDouble()
         val w = (originalWidth * scale).roundToInt().coerceAtLeast(1)
         val h = (originalHeight * scale).roundToInt().coerceAtLeast(1)
         return w to h
+    }
+
+    companion object {
+        const val MAX_EXPORT_LONG_EDGE = 4096
+
+        /**
+         * Returns a resolution badge ONLY when the actual pixel dimensions genuinely meet it.
+         * "4K" is strictly reserved for images with at least 3840 × 2160 (or 2160 × 3840 portrait) pixels.
+         */
+        fun resolutionBadgeFor(width: Int, height: Int): String? {
+            if (width <= 0 || height <= 0) return null
+            val longEdge = maxOf(width, height)
+            val shortEdge = minOf(width, height)
+            return when {
+                longEdge >= 3840 && shortEdge >= 2160 -> "4K"
+                longEdge >= 1920 && shortEdge >= 1080 -> "Full HD"
+                longEdge >= 1280 && shortEdge >= 720 -> "HD"
+                else -> null
+            }
+        }
+
+        fun isTrue4K(width: Int, height: Int): Boolean =
+            maxOf(width, height) >= 3840 && minOf(width, height) >= 2160
     }
 }
 
@@ -60,11 +84,86 @@ enum class ComparisonMode {
     SIDE_BY_SIDE
 }
 
+enum class AdjustmentCategory {
+    FACE,
+    CORE,
+    COLOR,
+    DETAIL
+}
+
 enum class EnhancementStage {
     ANALYZING,
     DENOISING,
     RESTORING,
     UPSCALING
+}
+
+/**
+ * Independent, non-destructive manual editing parameters.
+ * Zero defaults guarantee the original photo appearance stays untouched.
+ */
+@Immutable
+data class ManualAdjustments(
+    val skinTone: Int = 0,        // 0..100% (natural correction, uneven tone, color cast reduction)
+    val skinWarmth: Int = 0,      // -100..+100 (optional fine warmth inside skin regions)
+    val skinBrightness: Int = 0,  // -100..+100 (optional subtle brighten/darken inside skin regions)
+    val beauty: Int = 0,          // 0..100% (Face Beauty: smoothing, blemish & under-eye, texture kept)
+    val brightness: Int = 0,      // -100..+100
+    val contrast: Int = 0,        // -100..+100
+    val sharpness: Int = 0,       // -100..+100
+    val saturation: Int = 0,      // -100..+100
+    val warmth: Int = 0,          // -100..+100
+    val highlights: Int = 0,      // -100..+100
+    val shadows: Int = 0,         // -100..+100
+    val denoise: Int = 0,         // 0..100%
+    val skinSmoothness: Int = 0   // 0..100%
+) {
+    val isIdentity: Boolean
+        get() = skinTone == 0 &&
+            skinWarmth == 0 &&
+            skinBrightness == 0 &&
+            beauty == 0 &&
+            brightness == 0 &&
+            contrast == 0 &&
+            sharpness == 0 &&
+            saturation == 0 &&
+            warmth == 0 &&
+            highlights == 0 &&
+            shadows == 0 &&
+            denoise == 0 &&
+            skinSmoothness == 0
+
+    val activeCount: Int
+        get() = listOf(
+            skinTone, skinWarmth, skinBrightness,
+            beauty, brightness, contrast, sharpness,
+            saturation, warmth, highlights, shadows,
+            denoise, skinSmoothness
+        ).count { it != 0 }
+
+    val beautyLevelLabel: String
+        get() = when {
+            beauty <= 0 -> "Original"
+            beauty <= 30 -> "Very Light"
+            beauty <= 50 -> "Natural"
+            beauty <= 70 -> "Moderate"
+            else -> "Strong"
+        }
+
+    val skinToneLevelLabel: String
+        get() = when {
+            skinTone <= 0 -> "Original"
+            skinTone <= 35 -> "Subtle"
+            skinTone <= 70 -> "Balanced"
+            else -> "Full Correction"
+        }
+
+    val hasSkinToneEdits: Boolean
+        get() = skinTone != 0 || skinWarmth != 0 || skinBrightness != 0
+
+    companion object {
+        val DEFAULT = ManualAdjustments()
+    }
 }
 
 @Immutable
@@ -129,7 +228,25 @@ sealed interface EnhancerScreenState {
 
     data class Comparing(
         val originalBitmap: Bitmap,
+        val enhancedBaseBitmap: Bitmap,
         val enhancedBitmap: Bitmap,
+        val adjustments: ManualAdjustments = ManualAdjustments.DEFAULT,
+        val originalMetrics: PhotoMetrics,
+        val enhancedWidth: Int,
+        val enhancedHeight: Int,
+        val tier: QualityTier,
+        val lastSaved: SavedExportResult? = null
+    ) : EnhancerScreenState
+
+    data class Adjusting(
+        val originalBitmap: Bitmap,
+        val enhancedBaseBitmap: Bitmap,
+        val previousCommittedBitmap: Bitmap,
+        val previousCommittedAdjustments: ManualAdjustments,
+        val previewBitmap: Bitmap,
+        val adjustments: ManualAdjustments,
+        val canUndo: Boolean,
+        val canRedo: Boolean,
         val originalMetrics: PhotoMetrics,
         val enhancedWidth: Int,
         val enhancedHeight: Int,

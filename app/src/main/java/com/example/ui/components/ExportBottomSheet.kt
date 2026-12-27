@@ -93,6 +93,19 @@ fun ExportBottomSheet(
                 Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
                     QualityTier.entries.forEach { tier ->
                         val (w, h) = tier.targetDimensions(originalWidth, originalHeight)
+                        val realBadge = QualityTier.resolutionBadgeFor(w, h)
+                        val isTrue4K = QualityTier.isTrue4K(w, h)
+                        val rowTitle = when {
+                            isTrue4K -> "4K UHD"
+                            tier == QualityTier.UHD_4K -> "High Res"
+                            realBadge != null -> realBadge
+                            else -> tier.label
+                        }
+                        val rowSubtitle = if (w == originalWidth && h == originalHeight) {
+                            "Native original resolution · clarity & denoise"
+                        } else {
+                            "Aspect-locked upscale · ${tier.description.substringBefore(" ·")}"
+                        }
                         val selected = tier == selectedTier
                         Surface(
                             modifier = Modifier
@@ -122,13 +135,16 @@ fun ExportBottomSheet(
                                 verticalAlignment = Alignment.CenterVertically,
                                 horizontalArrangement = Arrangement.SpaceBetween
                             ) {
-                                Column(verticalArrangement = Arrangement.spacedBy(2.dp)) {
+                                Column(
+                                    verticalArrangement = Arrangement.spacedBy(2.dp),
+                                    modifier = Modifier.weight(1f)
+                                ) {
                                     Row(
                                         verticalAlignment = Alignment.CenterVertically,
                                         horizontalArrangement = Arrangement.spacedBy(8.dp)
                                     ) {
                                         Text(
-                                            text = tier.label,
+                                            text = rowTitle,
                                             style = MaterialTheme.typography.titleMedium.copy(
                                                 fontWeight = FontWeight.Bold
                                             ),
@@ -138,13 +154,13 @@ fun ExportBottomSheet(
                                                 MaterialTheme.colorScheme.onSurface
                                             }
                                         )
-                                        if (tier == QualityTier.UHD_4K) {
+                                        if (isTrue4K) {
                                             Surface(
                                                 shape = MaterialTheme.shapes.extraSmall,
                                                 color = MaterialTheme.colorScheme.tertiaryContainer
                                             ) {
                                                 Text(
-                                                    text = "ULTRA",
+                                                    text = "TRUE 4K",
                                                     style = MaterialTheme.typography.labelSmall.copy(
                                                         fontWeight = FontWeight.Bold
                                                     ),
@@ -155,7 +171,7 @@ fun ExportBottomSheet(
                                         }
                                     }
                                     Text(
-                                        text = tier.description,
+                                        text = rowSubtitle,
                                         style = MaterialTheme.typography.bodySmall,
                                         color = MaterialTheme.colorScheme.onSurfaceVariant
                                     )
