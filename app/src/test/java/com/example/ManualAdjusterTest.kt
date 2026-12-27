@@ -104,6 +104,21 @@ class ManualAdjusterTest {
         (0.299 * Color.red(c) + 0.587 * Color.green(c) + 0.114 * Color.blue(c)).toInt()
     }
 
+    private fun lumaStdDev(bmp: Bitmap): Double {
+        val mean = averageLuma(bmp)
+        var sumSq = 0.0
+        val n = bmp.width * bmp.height
+        for (y in 0 until bmp.height) {
+            for (x in 0 until bmp.width) {
+                val c = bmp.getPixel(x, y)
+                val lum = 0.299 * Color.red(c) + 0.587 * Color.green(c) + 0.114 * Color.blue(c)
+                val d = lum - mean
+                sumSq += d * d
+            }
+        }
+        return kotlin.math.sqrt(sumSq / n)
+    }
+
     @Test
     fun categoriesAndPresets_onlyExposeBeautyAndColor() {
         assertEquals(listOf(AdjustmentCategory.FACE, AdjustmentCategory.COLOR), AdjustmentCategory.entries)
@@ -144,6 +159,8 @@ class ManualAdjusterTest {
             "skinTone" to ManualAdjustments(skinTone = 70),
             "brightness+" to ManualAdjustments(brightness = 40),
             "brightness-" to ManualAdjustments(brightness = -40),
+            "contrast+" to ManualAdjustments(contrast = 45),
+            "contrast-" to ManualAdjustments(contrast = -45),
             "faceBrightness" to ManualAdjustments(faceBrightness = 65),
             "faceDetails" to ManualAdjustments(faceDetails = 70),
             "eyeEnhancement" to ManualAdjustments(eyeEnhancement = 75),
@@ -196,6 +213,10 @@ class ManualAdjusterTest {
         val baseLuma = averageLuma(src)
         assertTrue(averageLuma(session.render(ManualAdjustments(brightness = 50))) > baseLuma + 10.0)
         assertTrue(averageLuma(session.render(ManualAdjustments(brightness = -50))) < baseLuma - 10.0)
+
+        val baseStd = lumaStdDev(src)
+        assertTrue(lumaStdDev(session.render(ManualAdjustments(contrast = 50))) > baseStd + 5.0)
+        assertTrue(lumaStdDev(session.render(ManualAdjustments(contrast = -50))) < baseStd - 5.0)
 
         val baseRB = averageChannel(src) { Color.red(it) - Color.blue(it) }
         assertTrue(averageChannel(session.render(ManualAdjustments(warmth = 60))) { Color.red(it) - Color.blue(it) } > baseRB + 10.0)

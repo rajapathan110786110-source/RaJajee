@@ -523,7 +523,7 @@ fun ManualAdjustScreen(
 
                             Spacer(modifier = Modifier.height(2.dp))
 
-                            // All 10 requested independent 0–100 controls in Remini-style Beauty Studio
+                            // Independent Beauty Studio sliders (including Brightness & Contrast)
                             AdjustmentSliderRow(
                                 label = stringResource(R.string.adjust_beauty),
                                 value = adj.beauty,
@@ -631,6 +631,18 @@ fun ManualAdjustScreen(
                                 onValueChange = { v -> onUpdateAdjustment { it.copy(brightness = v) } },
                                 onFinish = onFinishGesture,
                                 onReset = { onResetSingle { it.copy(brightness = 0) } }
+                            )
+                            AdjustmentSliderRow(
+                                label = stringResource(R.string.adjust_contrast),
+                                value = adj.contrast,
+                                valueRange = -100f..100f,
+                                formattedValue = formatSigned(adj.contrast),
+                                testTag = "slider_contrast",
+                                showInlineReset = true,
+                                onBegin = onBeginGesture,
+                                onValueChange = { v -> onUpdateAdjustment { it.copy(contrast = v) } },
+                                onFinish = onFinishGesture,
+                                onReset = { onResetSingle { it.copy(contrast = 0) } }
                             )
                         }
 

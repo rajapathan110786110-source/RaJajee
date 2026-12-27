@@ -106,6 +106,7 @@ data class ManualAdjustments(
     val beauty: Int = 0,             // 0..100% (Face Beauty: smoothing, acne/spot reduction, texture kept)
     val skinSmoothness: Int = 0,     // 0..100%
     val brightness: Int = 0,         // -100..+100 (global Brightness inside Beauty tab)
+    val contrast: Int = 0,           // -100..+100 (global Contrast inside Beauty tab)
     val faceBrightness: Int = 0,     // 0..100% (gentle natural brightness lift on face/skin)
     val faceDetails: Int = 0,        // 0..100% (micro-detail & natural facial texture clarity)
     val eyeEnhancement: Int = 0,     // 0..100% (eye clarity, iris contrast & catchlight crispness)
@@ -121,6 +122,7 @@ data class ManualAdjustments(
             beauty == 0 &&
             skinSmoothness == 0 &&
             brightness == 0 &&
+            contrast == 0 &&
             faceBrightness == 0 &&
             faceDetails == 0 &&
             eyeEnhancement == 0 &&
@@ -133,7 +135,7 @@ data class ManualAdjustments(
 
     val activeCount: Int
         get() = listOf(
-            skinTone, beauty, skinSmoothness, brightness,
+            skinTone, beauty, skinSmoothness, brightness, contrast,
             faceBrightness, faceDetails, eyeEnhancement,
             teethWhitening, darkCircleRemoval,
             saturation, warmth, highlights, shadows

@@ -15,8 +15,8 @@ import kotlin.math.roundToInt
  * clothes, and background — zero warping, zero AI regeneration, zero cloud uploads.
  *
  * Active controls:
- * - Beauty tab: Beauty, Skin Smoothness, Skin Tone, Brightness, Face Brightness,
- *   Face Details, Eye Enhancement, Teeth Whitening, Dark Circle Removal
+ * - Beauty tab: Beauty, Skin Smoothness, Skin Tone, Brightness, Contrast,
+ *   Face Brightness, Face Details, Eye Enhancement, Teeth Whitening, Dark Circle Removal
  * - Color tab: Saturation, Warmth, Highlights, Shadows
  */
 class AdjustmentSession(
@@ -165,6 +165,7 @@ class AdjustmentSession(
         val beautyAmt = adj.beauty / 100f
 
         val brightnessOffset = adj.brightness * 0.78f
+        val contrastFactor = (1f + (adj.contrast / 100f) * 0.72f).coerceIn(0.28f, 1.72f)
         val satFactor = (1f + (adj.saturation / 100f)).coerceIn(0f, 2.2f)
         val warmthShift = adj.warmth * 0.36f
         val highlightsAmt = adj.highlights / 100f
@@ -380,7 +381,14 @@ class AdjustmentSession(
                 b += brightnessOffset
             }
 
-            // 10. Highlights & Shadows
+            // 10. Contrast (-100..+100, neutral pivot around mid-grey 128)
+            if (adj.contrast != 0) {
+                r = (r - 128f) * contrastFactor + 128f
+                g = (g - 128f) * contrastFactor + 128f
+                b = (b - 128f) * contrastFactor + 128f
+            }
+
+            // 11. Highlights & Shadows
             if (highlightsAmt != 0f || shadowsAmt != 0f) {
                 val curLuma = (0.299f * r + 0.587f * g + 0.114f * b).coerceIn(0f, 255f)
                 var delta = 0f

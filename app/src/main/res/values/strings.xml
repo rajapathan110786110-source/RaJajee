@@ -91,6 +91,7 @@
     <string name="adjust_beauty">Beauty</string>
     <string name="adjust_beauty_hint">Gentle smoothing, blemish &amp; under-eye softening with natural texture</string>
     <string name="adjust_brightness">Brightness</string>
+    <string name="adjust_contrast">Contrast</string>
     <string name="adjust_saturation">Saturation</string>
     <string name="adjust_warmth">Warmth</string>
     <string name="adjust_highlights">Highlights</string>
