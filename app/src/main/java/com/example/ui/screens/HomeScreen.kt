@@ -1,6 +1,7 @@
 package com.example.ui.screens
 
 import androidx.compose.foundation.BorderStroke
+import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
@@ -27,7 +28,6 @@ import androidx.compose.material.icons.filled.CenterFocusStrong
 import androidx.compose.material.icons.filled.CropFree
 import androidx.compose.material.icons.filled.DeleteSweep
 import androidx.compose.material.icons.filled.Grain
-import androidx.compose.material.icons.filled.Hd
 import androidx.compose.material.icons.filled.Lock
 import androidx.compose.material.icons.filled.PhotoLibrary
 import androidx.compose.material.icons.filled.Shield
@@ -45,6 +45,7 @@ import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.vector.ImageVector
@@ -129,19 +130,19 @@ fun HomeScreen(
                     ) {
                         Surface(
                             shape = RoundedCornerShape(10.dp),
-                            color = MaterialTheme.colorScheme.primaryContainer.copy(alpha = 0.85f),
+                            color = MaterialTheme.colorScheme.surfaceContainerLowest,
                             border = BorderStroke(
                                 1.dp,
                                 MaterialTheme.colorScheme.primary.copy(alpha = 0.45f)
                             )
                         ) {
-                            Icon(
-                                imageVector = Icons.Filled.Hd,
-                                contentDescription = null,
-                                tint = MaterialTheme.colorScheme.primary,
+                            Image(
+                                painter = painterResource(R.drawable.ic_clarity_launcher),
+                                contentDescription = stringResource(R.string.app_name),
+                                contentScale = ContentScale.Crop,
                                 modifier = Modifier
-                                    .padding(6.dp)
-                                    .size(20.dp)
+                                    .size(32.dp)
+                                    .clip(RoundedCornerShape(10.dp))
                             )
                         }
                         Text(

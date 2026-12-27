@@ -12,7 +12,6 @@ import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
-import androidx.compose.foundation.layout.aspectRatio
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
@@ -27,14 +26,16 @@ import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.ArrowBack
+import androidx.compose.material.icons.automirrored.filled.CompareArrows
 import androidx.compose.material.icons.automirrored.filled.Redo
 import androidx.compose.material.icons.automirrored.filled.Undo
 import androidx.compose.material.icons.filled.Check
 import androidx.compose.material.icons.filled.Compare
 import androidx.compose.material.icons.filled.Download
 import androidx.compose.material.icons.filled.FaceRetouchingNatural
-import androidx.compose.material.icons.filled.Palette
 import androidx.compose.material.icons.filled.RestartAlt
+import androidx.compose.material.icons.filled.ViewColumn
+import androidx.compose.material.icons.filled.ZoomOutMap
 import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.FilledTonalButton
@@ -48,15 +49,16 @@ import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableFloatStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.asImageBitmap
-import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.testTag
@@ -68,9 +70,17 @@ import com.example.R
 import com.example.model.AdjustmentCategory
 import com.example.model.EnhancerScreenState
 import com.example.model.ManualAdjustments
+import com.example.ui.components.BeforeAfterSliderViewport
 import com.example.ui.components.IdentityLockBadge
 import com.example.ui.components.OverlayTagPill
+import com.example.ui.components.SideBySideViewport
 import kotlin.math.roundToInt
+
+private enum class StudioPreviewMode {
+    SINGLE,
+    SLIDER,
+    SIDE_BY_SIDE
+}
 
 @Composable
 fun ManualAdjustScreen(
@@ -79,6 +89,7 @@ fun ManualAdjustScreen(
     onUpdateAdjustment: ((ManualAdjustments) -> ManualAdjustments) -> Unit,
     onFinishGesture: () -> Unit,
     onResetSingle: ((ManualAdjustments) -> ManualAdjustments) -> Unit,
+    onApplyPreset: (ManualAdjustments) -> Unit,
     onUndo: () -> Unit,
     onRedo: () -> Unit,
     onResetAll: () -> Unit,
@@ -90,13 +101,19 @@ fun ManualAdjustScreen(
     BackHandler(onBack = onBack)
 
     var selectedCategory by remember { mutableStateOf(AdjustmentCategory.FACE) }
+    var previewMode by remember { mutableStateOf(StudioPreviewMode.SLIDER) }
     var showOriginal by remember { mutableStateOf(false) }
+    var zoomScale by remember { mutableFloatStateOf(1f) }
+    var panOffset by remember { mutableStateOf(Offset.Zero) }
+    var sliderFraction by remember { mutableFloatStateOf(0.5f) }
 
-    val activeBmp = remember(state.previewBitmap, state.originalBitmap, showOriginal) {
-        (if (showOriginal) state.originalBitmap else state.previewBitmap).asImageBitmap()
+    val originalImgBmp = remember(state.originalBitmap) { state.originalBitmap.asImageBitmap() }
+    val editedImgBmp = remember(state.previewBitmap) { state.previewBitmap.asImageBitmap() }
+    val exactAspectRatio = remember(state.originalBitmap) {
+        val w = state.originalBitmap.width.coerceAtLeast(1).toFloat()
+        val h = state.originalBitmap.height.coerceAtLeast(1).toFloat()
+        (w / h).coerceIn(0.1f, 10f)
     }
-    val aspectRatio = (state.originalBitmap.width.toFloat() / state.originalBitmap.height.coerceAtLeast(1))
-        .coerceIn(0.65f, 1.85f)
 
     Column(
         modifier = modifier
@@ -111,7 +128,7 @@ fun ManualAdjustScreen(
             modifier = Modifier
                 .fillMaxWidth()
                 .widthIn(max = 760.dp)
-                .padding(horizontal = 4.dp, vertical = 4.dp),
+                .padding(horizontal = 4.dp, vertical = 2.dp),
             verticalAlignment = Alignment.CenterVertically,
             horizontalArrangement = Arrangement.SpaceBetween
         ) {
@@ -134,6 +151,21 @@ fun ManualAdjustScreen(
             }
 
             Row(verticalAlignment = Alignment.CenterVertically) {
+                if (zoomScale > 1.05f) {
+                    IconButton(
+                        onClick = {
+                            zoomScale = 1f
+                            panOffset = Offset.Zero
+                        },
+                        modifier = Modifier.testTag("adjust_reset_zoom_button")
+                    ) {
+                        Icon(
+                            imageVector = Icons.Filled.ZoomOutMap,
+                            contentDescription = "Reset zoom",
+                            tint = MaterialTheme.colorScheme.primary
+                        )
+                    }
+                }
                 IconButton(
                     onClick = onUndo,
                     enabled = state.canUndo,
@@ -182,105 +214,172 @@ fun ManualAdjustScreen(
             }
         }
 
-        // Live Preview Photo Viewport
+        // Compact Live / Slider / Side-by-Side Comparison Switcher
+        Row(
+            modifier = Modifier
+                .padding(horizontal = 16.dp, vertical = 2.dp)
+                .widthIn(max = 360.dp),
+            horizontalArrangement = Arrangement.spacedBy(6.dp),
+            verticalAlignment = Alignment.CenterVertically
+        ) {
+            PreviewModeChip(
+                label = stringResource(R.string.compare_view_edit),
+                icon = Icons.Filled.Compare,
+                selected = previewMode == StudioPreviewMode.SINGLE,
+                onClick = { previewMode = StudioPreviewMode.SINGLE },
+                modifier = Modifier
+                    .weight(1f)
+                    .testTag("studio_mode_single")
+            )
+            PreviewModeChip(
+                label = stringResource(R.string.mode_slider),
+                icon = Icons.AutoMirrored.Filled.CompareArrows,
+                selected = previewMode == StudioPreviewMode.SLIDER,
+                onClick = { previewMode = StudioPreviewMode.SLIDER },
+                modifier = Modifier
+                    .weight(1f)
+                    .testTag("studio_mode_slider")
+            )
+            PreviewModeChip(
+                label = stringResource(R.string.mode_side_by_side),
+                icon = Icons.Filled.ViewColumn,
+                selected = previewMode == StudioPreviewMode.SIDE_BY_SIDE,
+                onClick = { previewMode = StudioPreviewMode.SIDE_BY_SIDE },
+                modifier = Modifier
+                    .weight(1.25f)
+                    .testTag("studio_mode_side")
+            )
+        }
+
+        // Pixel-Aligned Live Preview Viewport (supports Slider, Side-by-Side, and Live Toggle)
         Box(
             modifier = Modifier
                 .weight(1f)
                 .fillMaxWidth()
                 .widthIn(max = 760.dp)
-                .padding(horizontal = 16.dp, vertical = 6.dp),
+                .padding(horizontal = 14.dp, vertical = 6.dp),
             contentAlignment = Alignment.Center
         ) {
-            Box(
-                modifier = Modifier
-                    .aspectRatio(aspectRatio)
-                    .clip(MaterialTheme.shapes.large)
-                    .background(MaterialTheme.colorScheme.surfaceContainerLowest)
-            ) {
-                Image(
-                    bitmap = activeBmp,
-                    contentDescription = if (showOriginal) {
-                        stringResource(R.string.cd_original_photo)
-                    } else {
-                        stringResource(R.string.cd_enhanced_photo)
-                    },
-                    contentScale = ContentScale.Fit,
-                    modifier = Modifier.fillMaxSize()
-                )
-
-                // Top-left live badge
-                OverlayTagPill(
-                    text = if (showOriginal) {
-                        stringResource(R.string.original_badge)
-                    } else {
-                        stringResource(R.string.enhanced_badge)
-                    },
-                    accentColor = if (showOriginal) {
-                        MaterialTheme.colorScheme.onSurfaceVariant
-                    } else {
-                        MaterialTheme.colorScheme.primary
-                    },
-                    modifier = Modifier
-                        .align(Alignment.TopStart)
-                        .padding(10.dp)
-                )
-
-                // Top-right identity lock
-                IdentityLockBadge(
-                    label = stringResource(R.string.identity_lock_chip),
-                    modifier = Modifier
-                        .align(Alignment.TopEnd)
-                        .padding(10.dp)
-                )
-
-                // Bottom-right toggle Before & After button (48dp touch target)
-                Surface(
-                    modifier = Modifier
-                        .align(Alignment.BottomEnd)
-                        .padding(8.dp)
-                        .height(48.dp)
-                        .clip(RoundedCornerShape(50.dp))
-                        .clickable { showOriginal = !showOriginal }
-                        .testTag("adjust_compare_toggle"),
-                    shape = RoundedCornerShape(50.dp),
-                    color = if (showOriginal) {
-                        MaterialTheme.colorScheme.primary
-                    } else {
-                        MaterialTheme.colorScheme.background.copy(alpha = 0.84f)
-                    },
-                    border = BorderStroke(
-                        1.dp,
-                        MaterialTheme.colorScheme.primary.copy(alpha = 0.65f)
+            when (previewMode) {
+                StudioPreviewMode.SLIDER -> {
+                    BeforeAfterSliderViewport(
+                        originalBmp = originalImgBmp,
+                        enhancedBmp = editedImgBmp,
+                        aspectRatio = exactAspectRatio,
+                        sliderFraction = sliderFraction,
+                        onSliderChange = { sliderFraction = it },
+                        zoomScale = zoomScale,
+                        panOffset = panOffset,
+                        onTransform = { s, p ->
+                            zoomScale = s
+                            panOffset = p
+                        },
+                        sliderHandleTestTag = "adjust_slider_handle"
                     )
-                ) {
-                    Row(
-                        modifier = Modifier.padding(horizontal = 14.dp),
-                        verticalAlignment = Alignment.CenterVertically,
-                        horizontalArrangement = Arrangement.spacedBy(6.dp)
+                }
+
+                StudioPreviewMode.SIDE_BY_SIDE -> {
+                    SideBySideViewport(
+                        originalBmp = originalImgBmp,
+                        enhancedBmp = editedImgBmp,
+                        aspectRatio = exactAspectRatio,
+                        zoomScale = zoomScale,
+                        panOffset = panOffset,
+                        onTransform = { s, p ->
+                            zoomScale = s
+                            panOffset = p
+                        }
+                    )
+                }
+
+                StudioPreviewMode.SINGLE -> {
+                    Box(
+                        modifier = Modifier
+                            .fillMaxSize()
+                            .clip(MaterialTheme.shapes.large)
+                            .background(MaterialTheme.colorScheme.surfaceContainerLowest),
+                        contentAlignment = Alignment.Center
                     ) {
-                        Icon(
-                            imageVector = Icons.Filled.Compare,
-                            contentDescription = stringResource(R.string.compare_title),
-                            tint = if (showOriginal) {
-                                MaterialTheme.colorScheme.onPrimary
+                        Image(
+                            bitmap = if (showOriginal) originalImgBmp else editedImgBmp,
+                            contentDescription = if (showOriginal) {
+                                stringResource(R.string.cd_original_photo)
+                            } else {
+                                stringResource(R.string.cd_enhanced_photo)
+                            },
+                            contentScale = ContentScale.Fit,
+                            modifier = Modifier.fillMaxSize()
+                        )
+                        OverlayTagPill(
+                            text = if (showOriginal) {
+                                stringResource(R.string.original_badge)
+                            } else {
+                                stringResource(R.string.enhanced_badge)
+                            },
+                            accentColor = if (showOriginal) {
+                                MaterialTheme.colorScheme.onSurfaceVariant
                             } else {
                                 MaterialTheme.colorScheme.primary
                             },
-                            modifier = Modifier.size(18.dp)
+                            modifier = Modifier
+                                .align(Alignment.TopStart)
+                                .padding(10.dp)
                         )
-                        Text(
-                            text = if (showOriginal) {
-                                stringResource(R.string.adjust_showing_original)
-                            } else {
-                                stringResource(R.string.adjust_compare)
-                            },
-                            style = MaterialTheme.typography.labelSmall.copy(fontWeight = FontWeight.Bold),
+                        IdentityLockBadge(
+                            label = stringResource(R.string.identity_lock_chip),
+                            modifier = Modifier
+                                .align(Alignment.TopEnd)
+                                .padding(10.dp)
+                        )
+                        Surface(
+                            modifier = Modifier
+                                .align(Alignment.BottomEnd)
+                                .padding(8.dp)
+                                .height(48.dp)
+                                .clip(RoundedCornerShape(50.dp))
+                                .clickable { showOriginal = !showOriginal }
+                                .testTag("adjust_compare_toggle"),
+                            shape = RoundedCornerShape(50.dp),
                             color = if (showOriginal) {
-                                MaterialTheme.colorScheme.onPrimary
+                                MaterialTheme.colorScheme.primary
                             } else {
-                                MaterialTheme.colorScheme.onSurface
+                                MaterialTheme.colorScheme.background.copy(alpha = 0.84f)
+                            },
+                            border = BorderStroke(
+                                1.dp,
+                                MaterialTheme.colorScheme.primary.copy(alpha = 0.65f)
+                            )
+                        ) {
+                            Row(
+                                modifier = Modifier.padding(horizontal = 14.dp),
+                                verticalAlignment = Alignment.CenterVertically,
+                                horizontalArrangement = Arrangement.spacedBy(6.dp)
+                            ) {
+                                Icon(
+                                    imageVector = Icons.Filled.Compare,
+                                    contentDescription = stringResource(R.string.compare_title),
+                                    tint = if (showOriginal) {
+                                        MaterialTheme.colorScheme.onPrimary
+                                    } else {
+                                        MaterialTheme.colorScheme.primary
+                                    },
+                                    modifier = Modifier.size(18.dp)
+                                )
+                                Text(
+                                    text = if (showOriginal) {
+                                        stringResource(R.string.adjust_showing_original)
+                                    } else {
+                                        stringResource(R.string.adjust_compare)
+                                    },
+                                    style = MaterialTheme.typography.labelSmall.copy(fontWeight = FontWeight.Bold),
+                                    color = if (showOriginal) {
+                                        MaterialTheme.colorScheme.onPrimary
+                                    } else {
+                                        MaterialTheme.colorScheme.onSurface
+                                    }
+                                )
                             }
-                        )
+                        }
                     }
                 }
             }
@@ -298,9 +397,9 @@ fun ManualAdjustScreen(
             Column(
                 modifier = Modifier
                     .fillMaxWidth()
-                    .padding(top = 12.dp)
+                    .padding(top = 10.dp)
             ) {
-                // Category Tabs: Face / Core / Color / Detail
+                // Category Tabs: Beauty / Core / Color / Detail
                 Row(
                     modifier = Modifier
                         .fillMaxWidth()
@@ -312,7 +411,7 @@ fun ManualAdjustScreen(
                         selected = selectedCategory == AdjustmentCategory.FACE,
                         onClick = { selectedCategory = AdjustmentCategory.FACE },
                         modifier = Modifier
-                            .weight(1f)
+                            .weight(1.1f)
                             .testTag("adjust_tab_face")
                     )
                     CategoryTabPill(
@@ -320,7 +419,7 @@ fun ManualAdjustScreen(
                         selected = selectedCategory == AdjustmentCategory.CORE,
                         onClick = { selectedCategory = AdjustmentCategory.CORE },
                         modifier = Modifier
-                            .weight(1f)
+                            .weight(0.95f)
                             .testTag("adjust_tab_core")
                     )
                     CategoryTabPill(
@@ -328,7 +427,7 @@ fun ManualAdjustScreen(
                         selected = selectedCategory == AdjustmentCategory.COLOR,
                         onClick = { selectedCategory = AdjustmentCategory.COLOR },
                         modifier = Modifier
-                            .weight(1f)
+                            .weight(0.95f)
                             .testTag("adjust_tab_color")
                     )
                     CategoryTabPill(
@@ -345,113 +444,224 @@ fun ManualAdjustScreen(
                 Column(
                     modifier = Modifier
                         .fillMaxWidth()
-                        .height(276.dp)
+                        .height(280.dp)
                         .verticalScroll(rememberScrollState())
                         .padding(horizontal = 16.dp, vertical = 10.dp),
-                    verticalArrangement = Arrangement.spacedBy(10.dp)
+                    verticalArrangement = Arrangement.spacedBy(6.dp)
                 ) {
                     val adj = state.adjustments
                     when (selectedCategory) {
                         AdjustmentCategory.FACE -> {
-                            // 1. Dedicated Skin Tone Control Card (independent, starts at 0%)
-                            FeatureControlCard(
-                                title = stringResource(R.string.adjust_skin_tone),
-                                icon = Icons.Filled.Palette,
-                                badge = adj.skinToneLevelLabel,
-                                isActive = adj.hasSkinToneEdits,
-                                subtitle = stringResource(R.string.adjust_skin_tone_hint),
-                                resetTestTag = "reset_skin_tone_button",
-                                onReset = {
-                                    onResetSingle {
-                                        it.copy(skinTone = 0, skinWarmth = 0, skinBrightness = 0)
-                                    }
-                                }
+                            // AI Beauty Studio Header + Optional 1-Tap Presets (starts at Original = 0)
+                            Surface(
+                                modifier = Modifier.fillMaxWidth(),
+                                shape = MaterialTheme.shapes.medium,
+                                color = MaterialTheme.colorScheme.surfaceContainerLow,
+                                border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant)
                             ) {
-                                AdjustmentSliderRow(
-                                    label = stringResource(R.string.adjust_skin_tone),
-                                    value = adj.skinTone,
-                                    valueRange = 0f..100f,
-                                    formattedValue = "${adj.skinTone}%",
-                                    testTag = "slider_skin_tone",
-                                    showInlineReset = false,
-                                    onBegin = onBeginGesture,
-                                    onValueChange = { v -> onUpdateAdjustment { it.copy(skinTone = v) } },
-                                    onFinish = onFinishGesture,
-                                    onReset = { onResetSingle { it.copy(skinTone = 0) } }
-                                )
-                                AdjustmentSliderRow(
-                                    label = stringResource(R.string.adjust_skin_warmth),
-                                    value = adj.skinWarmth,
-                                    valueRange = -100f..100f,
-                                    formattedValue = formatSigned(adj.skinWarmth),
-                                    testTag = "slider_skin_warmth",
-                                    showInlineReset = true,
-                                    onBegin = onBeginGesture,
-                                    onValueChange = { v -> onUpdateAdjustment { it.copy(skinWarmth = v) } },
-                                    onFinish = onFinishGesture,
-                                    onReset = { onResetSingle { it.copy(skinWarmth = 0) } }
-                                )
-                                AdjustmentSliderRow(
-                                    label = stringResource(R.string.adjust_skin_brightness),
-                                    value = adj.skinBrightness,
-                                    valueRange = -100f..100f,
-                                    formattedValue = formatSigned(adj.skinBrightness),
-                                    testTag = "slider_skin_brightness",
-                                    showInlineReset = true,
-                                    onBegin = onBeginGesture,
-                                    onValueChange = { v -> onUpdateAdjustment { it.copy(skinBrightness = v) } },
-                                    onFinish = onFinishGesture,
-                                    onReset = { onResetSingle { it.copy(skinBrightness = 0) } }
-                                )
-                            }
-
-                            // 2. Separate Face Beauty Bar Card (independent, starts at 0%)
-                            FeatureControlCard(
-                                title = stringResource(R.string.adjust_beauty),
-                                icon = Icons.Filled.FaceRetouchingNatural,
-                                badge = adj.beautyLevelLabel,
-                                isActive = adj.beauty != 0,
-                                subtitle = stringResource(R.string.adjust_beauty_hint),
-                                resetTestTag = "reset_face_beauty_button",
-                                onReset = { onResetSingle { it.copy(beauty = 0) } }
-                            ) {
-                                AdjustmentSliderRow(
-                                    label = stringResource(R.string.adjust_beauty),
-                                    value = adj.beauty,
-                                    valueRange = 0f..100f,
-                                    formattedValue = "${adj.beauty}%",
-                                    testTag = "slider_beauty",
-                                    showInlineReset = false,
-                                    onBegin = onBeginGesture,
-                                    onValueChange = { v -> onUpdateAdjustment { it.copy(beauty = v) } },
-                                    onFinish = onFinishGesture,
-                                    onReset = { onResetSingle { it.copy(beauty = 0) } }
-                                )
-                                // Visual milestone scale: 0% · 20% · 40% · 60% · 80% · 100%
-                                Row(
+                                Column(
                                     modifier = Modifier
                                         .fillMaxWidth()
-                                        .padding(horizontal = 4.dp),
-                                    horizontalArrangement = Arrangement.SpaceBetween
+                                        .padding(horizontal = 12.dp, vertical = 10.dp),
+                                    verticalArrangement = Arrangement.spacedBy(8.dp)
                                 ) {
-                                    val ticks = listOf(0, 20, 40, 60, 80, 100)
-                                    ticks.forEach { tick ->
-                                        val isNearest = kotlin.math.abs(adj.beauty - tick) <= 10 &&
-                                            !(tick == 0 && adj.beauty > 10)
+                                    Row(
+                                        modifier = Modifier.fillMaxWidth(),
+                                        verticalAlignment = Alignment.CenterVertically,
+                                        horizontalArrangement = Arrangement.SpaceBetween
+                                    ) {
+                                        Row(
+                                            verticalAlignment = Alignment.CenterVertically,
+                                            horizontalArrangement = Arrangement.spacedBy(6.dp)
+                                        ) {
+                                            Icon(
+                                                imageVector = Icons.Filled.FaceRetouchingNatural,
+                                                contentDescription = null,
+                                                tint = MaterialTheme.colorScheme.primary,
+                                                modifier = Modifier.size(18.dp)
+                                            )
+                                            Text(
+                                                text = stringResource(R.string.adjust_beauty_studio_title),
+                                                style = MaterialTheme.typography.titleSmall.copy(
+                                                    fontWeight = FontWeight.Bold
+                                                ),
+                                                color = MaterialTheme.colorScheme.onSurface
+                                            )
+                                        }
                                         Text(
-                                            text = "$tick%",
-                                            style = MaterialTheme.typography.labelSmall.copy(
-                                                fontWeight = if (isNearest) FontWeight.Bold else FontWeight.Normal
-                                            ),
-                                            color = if (isNearest) {
+                                            text = adj.beautyLevelLabel,
+                                            style = MaterialTheme.typography.labelSmall,
+                                            color = if (adj.beauty > 0) {
                                                 MaterialTheme.colorScheme.primary
                                             } else {
-                                                MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.7f)
+                                                MaterialTheme.colorScheme.onSurfaceVariant
                                             }
+                                        )
+                                    }
+
+                                    Text(
+                                        text = stringResource(R.string.adjust_beauty_studio_hint),
+                                        style = MaterialTheme.typography.bodySmall,
+                                        color = MaterialTheme.colorScheme.onSurfaceVariant
+                                    )
+
+                                    Row(
+                                        modifier = Modifier.fillMaxWidth(),
+                                        horizontalArrangement = Arrangement.spacedBy(8.dp)
+                                    ) {
+                                        PresetChip(
+                                            label = stringResource(R.string.adjust_preset_original),
+                                            selected = adj.isIdentity,
+                                            onClick = { onApplyPreset(ManualAdjustments.DEFAULT) },
+                                            modifier = Modifier
+                                                .weight(1f)
+                                                .testTag("preset_original")
+                                        )
+                                        PresetChip(
+                                            label = stringResource(R.string.adjust_preset_natural),
+                                            selected = adj == ManualAdjustments.NATURAL_BEAUTY,
+                                            onClick = { onApplyPreset(ManualAdjustments.NATURAL_BEAUTY) },
+                                            modifier = Modifier
+                                                .weight(1f)
+                                                .testTag("preset_natural")
+                                        )
+                                        PresetChip(
+                                            label = stringResource(R.string.adjust_preset_hd),
+                                            selected = adj == ManualAdjustments.CLEAR_HD_BEAUTY,
+                                            onClick = { onApplyPreset(ManualAdjustments.CLEAR_HD_BEAUTY) },
+                                            modifier = Modifier
+                                                .weight(1f)
+                                                .testTag("preset_clear_hd")
                                         )
                                     }
                                 }
                             }
+
+                            Spacer(modifier = Modifier.height(2.dp))
+
+                            // All 10 requested independent 0–100 controls in Remini-style Beauty Studio
+                            AdjustmentSliderRow(
+                                label = stringResource(R.string.adjust_beauty),
+                                value = adj.beauty,
+                                valueRange = 0f..100f,
+                                formattedValue = "${adj.beauty}",
+                                testTag = "slider_beauty",
+                                showInlineReset = true,
+                                onBegin = onBeginGesture,
+                                onValueChange = { v -> onUpdateAdjustment { it.copy(beauty = v) } },
+                                onFinish = onFinishGesture,
+                                onReset = { onResetSingle { it.copy(beauty = 0) } }
+                            )
+                            AdjustmentSliderRow(
+                                label = stringResource(R.string.adjust_skin_smoothness),
+                                value = adj.skinSmoothness,
+                                valueRange = 0f..100f,
+                                formattedValue = "${adj.skinSmoothness}",
+                                testTag = "slider_beauty_skin_smoothness",
+                                showInlineReset = true,
+                                onBegin = onBeginGesture,
+                                onValueChange = { v -> onUpdateAdjustment { it.copy(skinSmoothness = v) } },
+                                onFinish = onFinishGesture,
+                                onReset = { onResetSingle { it.copy(skinSmoothness = 0) } }
+                            )
+                            AdjustmentSliderRow(
+                                label = stringResource(R.string.adjust_skin_tone),
+                                value = adj.skinTone,
+                                valueRange = 0f..100f,
+                                formattedValue = "${adj.skinTone}",
+                                testTag = "slider_skin_tone",
+                                showInlineReset = true,
+                                onBegin = onBeginGesture,
+                                onValueChange = { v -> onUpdateAdjustment { it.copy(skinTone = v) } },
+                                onFinish = onFinishGesture,
+                                onReset = { onResetSingle { it.copy(skinTone = 0) } }
+                            )
+                            AdjustmentSliderRow(
+                                label = stringResource(R.string.adjust_face_brightness),
+                                value = adj.faceBrightness,
+                                valueRange = 0f..100f,
+                                formattedValue = "${adj.faceBrightness}",
+                                testTag = "slider_face_brightness",
+                                showInlineReset = true,
+                                onBegin = onBeginGesture,
+                                onValueChange = { v -> onUpdateAdjustment { it.copy(faceBrightness = v) } },
+                                onFinish = onFinishGesture,
+                                onReset = { onResetSingle { it.copy(faceBrightness = 0) } }
+                            )
+                            AdjustmentSliderRow(
+                                label = stringResource(R.string.adjust_face_details),
+                                value = adj.faceDetails,
+                                valueRange = 0f..100f,
+                                formattedValue = "${adj.faceDetails}",
+                                testTag = "slider_face_details",
+                                showInlineReset = true,
+                                onBegin = onBeginGesture,
+                                onValueChange = { v -> onUpdateAdjustment { it.copy(faceDetails = v) } },
+                                onFinish = onFinishGesture,
+                                onReset = { onResetSingle { it.copy(faceDetails = 0) } }
+                            )
+                            AdjustmentSliderRow(
+                                label = stringResource(R.string.adjust_eye_enhancement),
+                                value = adj.eyeEnhancement,
+                                valueRange = 0f..100f,
+                                formattedValue = "${adj.eyeEnhancement}",
+                                testTag = "slider_eye_enhancement",
+                                showInlineReset = true,
+                                onBegin = onBeginGesture,
+                                onValueChange = { v -> onUpdateAdjustment { it.copy(eyeEnhancement = v) } },
+                                onFinish = onFinishGesture,
+                                onReset = { onResetSingle { it.copy(eyeEnhancement = 0) } }
+                            )
+                            AdjustmentSliderRow(
+                                label = stringResource(R.string.adjust_teeth_whitening),
+                                value = adj.teethWhitening,
+                                valueRange = 0f..100f,
+                                formattedValue = "${adj.teethWhitening}",
+                                testTag = "slider_teeth_whitening",
+                                showInlineReset = true,
+                                onBegin = onBeginGesture,
+                                onValueChange = { v -> onUpdateAdjustment { it.copy(teethWhitening = v) } },
+                                onFinish = onFinishGesture,
+                                onReset = { onResetSingle { it.copy(teethWhitening = 0) } }
+                            )
+                            AdjustmentSliderRow(
+                                label = stringResource(R.string.adjust_dark_circle_removal),
+                                value = adj.darkCircleRemoval,
+                                valueRange = 0f..100f,
+                                formattedValue = "${adj.darkCircleRemoval}",
+                                testTag = "slider_dark_circle_removal",
+                                showInlineReset = true,
+                                onBegin = onBeginGesture,
+                                onValueChange = { v -> onUpdateAdjustment { it.copy(darkCircleRemoval = v) } },
+                                onFinish = onFinishGesture,
+                                onReset = { onResetSingle { it.copy(darkCircleRemoval = 0) } }
+                            )
+                            val sharpenPos = adj.sharpness.coerceIn(0, 100)
+                            AdjustmentSliderRow(
+                                label = stringResource(R.string.adjust_sharpen_short),
+                                value = sharpenPos,
+                                valueRange = 0f..100f,
+                                formattedValue = "$sharpenPos",
+                                testTag = "slider_beauty_sharpen",
+                                showInlineReset = true,
+                                onBegin = onBeginGesture,
+                                onValueChange = { v -> onUpdateAdjustment { it.copy(sharpness = v) } },
+                                onFinish = onFinishGesture,
+                                onReset = { onResetSingle { it.copy(sharpness = 0) } }
+                            )
+                            val contrastPos = adj.contrast.coerceIn(0, 100)
+                            AdjustmentSliderRow(
+                                label = stringResource(R.string.adjust_contrast),
+                                value = contrastPos,
+                                valueRange = 0f..100f,
+                                formattedValue = "$contrastPos",
+                                testTag = "slider_beauty_contrast",
+                                showInlineReset = true,
+                                onBegin = onBeginGesture,
+                                onValueChange = { v -> onUpdateAdjustment { it.copy(contrast = v) } },
+                                onFinish = onFinishGesture,
+                                onReset = { onResetSingle { it.copy(contrast = 0) } }
+                            )
                         }
 
                         AdjustmentCategory.CORE -> {
@@ -558,16 +768,28 @@ fun ManualAdjustScreen(
                                 onReset = { onResetSingle { it.copy(denoise = 0) } }
                             )
                             AdjustmentSliderRow(
-                                label = stringResource(R.string.adjust_skin_smoothness),
-                                value = adj.skinSmoothness,
-                                valueRange = 0f..100f,
-                                formattedValue = "${adj.skinSmoothness}%",
-                                testTag = "slider_skin_smoothness",
+                                label = stringResource(R.string.adjust_skin_warmth),
+                                value = adj.skinWarmth,
+                                valueRange = -100f..100f,
+                                formattedValue = formatSigned(adj.skinWarmth),
+                                testTag = "slider_skin_warmth",
                                 showInlineReset = true,
                                 onBegin = onBeginGesture,
-                                onValueChange = { v -> onUpdateAdjustment { it.copy(skinSmoothness = v) } },
+                                onValueChange = { v -> onUpdateAdjustment { it.copy(skinWarmth = v) } },
                                 onFinish = onFinishGesture,
-                                onReset = { onResetSingle { it.copy(skinSmoothness = 0) } }
+                                onReset = { onResetSingle { it.copy(skinWarmth = 0) } }
+                            )
+                            AdjustmentSliderRow(
+                                label = stringResource(R.string.adjust_skin_brightness),
+                                value = adj.skinBrightness,
+                                valueRange = -100f..100f,
+                                formattedValue = formatSigned(adj.skinBrightness),
+                                testTag = "slider_skin_brightness",
+                                showInlineReset = true,
+                                onBegin = onBeginGesture,
+                                onValueChange = { v -> onUpdateAdjustment { it.copy(skinBrightness = v) } },
+                                onFinish = onFinishGesture,
+                                onReset = { onResetSingle { it.copy(skinBrightness = 0) } }
                             )
                             Spacer(modifier = Modifier.height(4.dp))
                             Text(
@@ -579,14 +801,34 @@ fun ManualAdjustScreen(
                     }
                 }
 
-                // Fixed Bottom Actions: Apply & Save Photo
+                // Fixed Bottom Actions: Reset All (compact), Apply, Save Photo
                 Row(
                     modifier = Modifier
                         .fillMaxWidth()
-                        .padding(horizontal = 16.dp, vertical = 12.dp),
-                    horizontalArrangement = Arrangement.spacedBy(10.dp),
+                        .padding(horizontal = 14.dp, vertical = 12.dp),
+                    horizontalArrangement = Arrangement.spacedBy(8.dp),
                     verticalAlignment = Alignment.CenterVertically
                 ) {
+                    TextButton(
+                        onClick = onResetAll,
+                        enabled = !state.adjustments.isIdentity,
+                        contentPadding = PaddingValues(horizontal = 10.dp),
+                        modifier = Modifier
+                            .height(52.dp)
+                            .testTag("adjust_footer_reset_all")
+                    ) {
+                        Text(
+                            text = stringResource(R.string.adjust_reset_all),
+                            style = MaterialTheme.typography.labelLarge,
+                            maxLines = 1,
+                            color = if (!state.adjustments.isIdentity) {
+                                MaterialTheme.colorScheme.primary
+                            } else {
+                                MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.4f)
+                            }
+                        )
+                    }
+
                     FilledTonalButton(
                         onClick = onApply,
                         modifier = Modifier
@@ -594,6 +836,7 @@ fun ManualAdjustScreen(
                             .height(52.dp)
                             .testTag("adjust_apply_button"),
                         shape = MaterialTheme.shapes.medium,
+                        contentPadding = PaddingValues(horizontal = 10.dp),
                         colors = ButtonDefaults.filledTonalButtonColors(
                             containerColor = MaterialTheme.colorScheme.surfaceContainerHigh,
                             contentColor = MaterialTheme.colorScheme.onSurface
@@ -607,17 +850,19 @@ fun ManualAdjustScreen(
                         Spacer(modifier = Modifier.width(6.dp))
                         Text(
                             text = stringResource(R.string.adjust_apply),
-                            style = MaterialTheme.typography.labelLarge
+                            style = MaterialTheme.typography.labelLarge,
+                            maxLines = 1
                         )
                     }
 
                     Button(
                         onClick = onSaveClick,
                         modifier = Modifier
-                            .weight(1.25f)
+                            .weight(1.2f)
                             .height(52.dp)
                             .testTag("adjust_save_button"),
                         shape = MaterialTheme.shapes.medium,
+                        contentPadding = PaddingValues(horizontal = 12.dp),
                         colors = ButtonDefaults.buttonColors(
                             containerColor = MaterialTheme.colorScheme.primary,
                             contentColor = MaterialTheme.colorScheme.onPrimary
@@ -631,11 +876,100 @@ fun ManualAdjustScreen(
                         Spacer(modifier = Modifier.width(6.dp))
                         Text(
                             text = stringResource(R.string.adjust_save),
-                            style = MaterialTheme.typography.labelLarge
+                            style = MaterialTheme.typography.labelLarge,
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis
                         )
                     }
                 }
             }
+        }
+    }
+}
+
+@Composable
+private fun PreviewModeChip(
+    label: String,
+    icon: androidx.compose.ui.graphics.vector.ImageVector,
+    selected: Boolean,
+    onClick: () -> Unit,
+    modifier: Modifier = Modifier
+) {
+    Surface(
+        modifier = modifier
+            .height(48.dp)
+            .clip(RoundedCornerShape(50.dp))
+            .clickable(onClick = onClick),
+        shape = RoundedCornerShape(50.dp),
+        color = if (selected) MaterialTheme.colorScheme.primaryContainer else MaterialTheme.colorScheme.surface,
+        border = BorderStroke(
+            width = 1.dp,
+            color = if (selected) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.outlineVariant
+        )
+    ) {
+        Row(
+            modifier = Modifier.padding(horizontal = 8.dp),
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.Center
+        ) {
+            Icon(
+                imageVector = icon,
+                contentDescription = null,
+                tint = if (selected) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.onSurfaceVariant,
+                modifier = Modifier.size(15.dp)
+            )
+            Spacer(modifier = Modifier.width(4.dp))
+            Text(
+                text = label,
+                style = MaterialTheme.typography.labelSmall.copy(fontWeight = FontWeight.Bold),
+                color = if (selected) MaterialTheme.colorScheme.onPrimaryContainer else MaterialTheme.colorScheme.onSurfaceVariant,
+                maxLines = 1,
+                overflow = TextOverflow.Ellipsis
+            )
+        }
+    }
+}
+
+@Composable
+private fun PresetChip(
+    label: String,
+    selected: Boolean,
+    onClick: () -> Unit,
+    modifier: Modifier = Modifier
+) {
+    Surface(
+        modifier = modifier
+            .height(48.dp)
+            .clip(MaterialTheme.shapes.small)
+            .clickable(onClick = onClick),
+        shape = MaterialTheme.shapes.small,
+        color = if (selected) {
+            MaterialTheme.colorScheme.primaryContainer.copy(alpha = 0.85f)
+        } else {
+            MaterialTheme.colorScheme.surfaceContainerHigh
+        },
+        border = BorderStroke(
+            width = 1.dp,
+            color = if (selected) MaterialTheme.colorScheme.primary else Color.Transparent
+        )
+    ) {
+        Box(
+            contentAlignment = Alignment.Center,
+            modifier = Modifier.padding(horizontal = 8.dp)
+        ) {
+            Text(
+                text = label,
+                style = MaterialTheme.typography.labelMedium.copy(
+                    fontWeight = if (selected) FontWeight.Bold else FontWeight.Medium
+                ),
+                color = if (selected) {
+                    MaterialTheme.colorScheme.onPrimaryContainer
+                } else {
+                    MaterialTheme.colorScheme.onSurface
+                },
+                maxLines = 1,
+                overflow = TextOverflow.Ellipsis
+            )
         }
     }
 }
@@ -682,115 +1016,6 @@ private fun CategoryTabPill(
                     MaterialTheme.colorScheme.onSurfaceVariant
                 }
             )
-        }
-    }
-}
-
-@Composable
-private fun FeatureControlCard(
-    title: String,
-    icon: ImageVector,
-    badge: String,
-    isActive: Boolean,
-    subtitle: String,
-    resetTestTag: String,
-    onReset: () -> Unit,
-    content: @Composable () -> Unit
-) {
-    Surface(
-        modifier = Modifier.fillMaxWidth(),
-        shape = MaterialTheme.shapes.medium,
-        color = MaterialTheme.colorScheme.surfaceContainerLow,
-        border = BorderStroke(
-            width = 1.dp,
-            color = if (isActive) {
-                MaterialTheme.colorScheme.primary.copy(alpha = 0.45f)
-            } else {
-                MaterialTheme.colorScheme.outlineVariant
-            }
-        )
-    ) {
-        Column(
-            modifier = Modifier
-                .fillMaxWidth()
-                .padding(horizontal = 12.dp, vertical = 10.dp),
-            verticalArrangement = Arrangement.spacedBy(2.dp)
-        ) {
-            Row(
-                modifier = Modifier.fillMaxWidth(),
-                verticalAlignment = Alignment.CenterVertically,
-                horizontalArrangement = Arrangement.SpaceBetween
-            ) {
-                Row(
-                    verticalAlignment = Alignment.CenterVertically,
-                    horizontalArrangement = Arrangement.spacedBy(8.dp),
-                    modifier = Modifier.weight(1f)
-                ) {
-                    Icon(
-                        imageVector = icon,
-                        contentDescription = null,
-                        tint = if (isActive) {
-                            MaterialTheme.colorScheme.primary
-                        } else {
-                            MaterialTheme.colorScheme.onSurfaceVariant
-                        },
-                        modifier = Modifier.size(18.dp)
-                    )
-                    Text(
-                        text = title,
-                        style = MaterialTheme.typography.titleSmall.copy(fontWeight = FontWeight.Bold),
-                        color = MaterialTheme.colorScheme.onSurface,
-                        maxLines = 1,
-                        overflow = TextOverflow.Ellipsis
-                    )
-                    Surface(
-                        shape = RoundedCornerShape(6.dp),
-                        color = if (isActive) {
-                            MaterialTheme.colorScheme.primaryContainer.copy(alpha = 0.7f)
-                        } else {
-                            MaterialTheme.colorScheme.surfaceContainerHigh
-                        }
-                    ) {
-                        Text(
-                            text = badge,
-                            style = MaterialTheme.typography.labelSmall,
-                            color = if (isActive) {
-                                MaterialTheme.colorScheme.primary
-                            } else {
-                                MaterialTheme.colorScheme.onSurfaceVariant
-                            },
-                            modifier = Modifier.padding(horizontal = 6.dp, vertical = 2.dp),
-                            maxLines = 1
-                        )
-                    }
-                }
-
-                TextButton(
-                    onClick = onReset,
-                    enabled = isActive,
-                    contentPadding = PaddingValues(horizontal = 10.dp, vertical = 0.dp),
-                    modifier = Modifier.testTag(resetTestTag)
-                ) {
-                    Text(
-                        text = stringResource(R.string.adjust_reset),
-                        style = MaterialTheme.typography.labelMedium,
-                        color = if (isActive) {
-                            MaterialTheme.colorScheme.primary
-                        } else {
-                            MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.4f)
-                        }
-                    )
-                }
-            }
-
-            Text(
-                text = subtitle,
-                style = MaterialTheme.typography.bodySmall,
-                color = MaterialTheme.colorScheme.onSurfaceVariant,
-                modifier = Modifier.padding(bottom = 2.dp)
-            )
-
-            content()
         }
     }
 }

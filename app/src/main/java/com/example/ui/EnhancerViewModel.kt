@@ -306,6 +306,19 @@ class EnhancerViewModel(application: Application) : AndroidViewModel(application
         scheduleLivePreviewRender(reset)
     }
 
+    fun applyPreset(preset: ManualAdjustments) {
+        val current = _screenState.value as? EnhancerScreenState.Adjusting ?: return
+        if (current.adjustments == preset) return
+        pushUndo(current.adjustments)
+        redoStack.clear()
+        _screenState.value = current.copy(
+            adjustments = preset,
+            canUndo = undoStack.isNotEmpty(),
+            canRedo = false
+        )
+        scheduleLivePreviewRender(preset)
+    }
+
     fun applyAdjustments() {
         val current = _screenState.value as? EnhancerScreenState.Adjusting ?: return
         liveRenderJob?.cancel()

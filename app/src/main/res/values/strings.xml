@@ -72,21 +72,32 @@
     <string name="cd_comparison_slider">Before and after comparison divider slider</string>
     <string name="cd_hero_art">Optical studio lens and crystal glass</string>
 
-    <string name="adjust_button">Adjust</string>
-    <string name="adjust_title">Manual Adjust</string>
-    <string name="adjust_tab_face">Face</string>
+    <string name="adjust_button">Beauty</string>
+    <string name="adjust_title">Beauty &amp; Adjust</string>
+    <string name="adjust_tab_face">Beauty</string>
     <string name="adjust_tab_core">Core</string>
     <string name="adjust_tab_color">Color</string>
     <string name="adjust_tab_detail">Detail</string>
+    <string name="adjust_preset_original">Original</string>
+    <string name="adjust_preset_natural">Natural</string>
+    <string name="adjust_preset_hd">Clear HD</string>
+    <string name="adjust_beauty_studio_title">AI Beauty Studio</string>
+    <string name="adjust_beauty_studio_hint">Identity locked · natural texture preserved · all sliders start at 0</string>
     <string name="adjust_skin_tone">Skin Tone</string>
     <string name="adjust_skin_tone_hint">Levels uneven skin color &amp; reduces casts without changing complexion</string>
     <string name="adjust_skin_warmth">Skin Warmth</string>
     <string name="adjust_skin_brightness">Skin Brighten / Darken</string>
-    <string name="adjust_beauty">Face Beauty</string>
+    <string name="adjust_face_brightness">Face Brightness</string>
+    <string name="adjust_face_details">Face Details</string>
+    <string name="adjust_eye_enhancement">Eye Enhancement</string>
+    <string name="adjust_teeth_whitening">Teeth Whitening</string>
+    <string name="adjust_dark_circle_removal">Dark Circle Removal</string>
+    <string name="adjust_beauty">Beauty</string>
     <string name="adjust_beauty_hint">Gentle smoothing, blemish &amp; under-eye softening with natural texture</string>
     <string name="adjust_brightness">Brightness</string>
     <string name="adjust_contrast">Contrast</string>
     <string name="adjust_sharpness">Sharpness</string>
+    <string name="adjust_sharpen_short">Sharpen</string>
     <string name="adjust_saturation">Saturation</string>
     <string name="adjust_warmth">Warmth</string>
     <string name="adjust_highlights">Highlights</string>
@@ -112,4 +123,5 @@
     <string name="adjust_skin_tone_subtle">Subtle</string>
     <string name="adjust_skin_tone_balanced">Balanced</string>
     <string name="adjust_skin_tone_max">Full Correction</string>
+    <string name="compare_view_edit">Live</string>
 </resources>

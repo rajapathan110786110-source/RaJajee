@@ -250,6 +250,7 @@ private fun ClarityHDApp(
                             onUpdateAdjustment = viewModel::updateAdjustment,
                             onFinishGesture = viewModel::finishAdjustmentGesture,
                             onResetSingle = viewModel::resetSingleAdjustment,
+                            onApplyPreset = viewModel::applyPreset,
                             onUndo = viewModel::undoAdjustment,
                             onRedo = viewModel::redoAdjustment,
                             onResetAll = viewModel::resetAllAdjustments,
