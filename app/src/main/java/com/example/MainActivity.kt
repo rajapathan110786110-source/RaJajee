@@ -1,0 +1,254 @@
+package com.example
+
+import android.Manifest
+import android.content.pm.PackageManager
+import android.net.Uri
+import android.os.Bundle
+import androidx.activity.ComponentActivity
+import androidx.activity.SystemBarStyle
+import androidx.activity.compose.rememberLauncherForActivityResult
+import androidx.activity.compose.setContent
+import androidx.activity.enableEdgeToEdge
+import androidx.activity.result.PickVisualMediaRequest
+import androidx.activity.result.contract.ActivityResultContracts
+import androidx.compose.animation.AnimatedContent
+import androidx.compose.animation.fadeIn
+import androidx.compose.animation.fadeOut
+import androidx.compose.animation.togetherWith
+import androidx.compose.foundation.background
+import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.WindowInsets
+import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.foundation.layout.navigationBarsPadding
+import androidx.compose.material3.CircularProgressIndicator
+import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.Scaffold
+import androidx.compose.material3.SnackbarHost
+import androidx.compose.material3.SnackbarHostState
+import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.setValue
+import androidx.compose.ui.Alignment
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.platform.LocalContext
+import androidx.core.content.ContextCompat
+import androidx.lifecycle.compose.collectAsStateWithLifecycle
+import androidx.lifecycle.viewmodel.compose.viewModel
+import com.example.ai.configureAppCheck
+import com.example.media.PhotoProcessor
+import com.example.model.EnhancerScreenState
+import com.example.ui.EnhancerViewModel
+import com.example.ui.components.ExportBottomSheet
+import com.example.ui.screens.ComparisonScreen
+import com.example.ui.screens.EnhancingScreen
+import com.example.ui.screens.ErrorScreen
+import com.example.ui.screens.HomeScreen
+import com.example.ui.screens.PhotoReadyScreen
+import com.example.ui.theme.ClarityHDTheme
+import java.io.File
+
+class MainActivity : ComponentActivity() {
+    override fun onCreate(savedInstanceState: Bundle?) {
+        super.onCreate(savedInstanceState)
+
+        // STEP 1: Configure Firebase App Check with launch intent before UI or ViewModels
+        configureAppCheck(this, intent)
+
+        // STEP 2: Dark obsidian edge-to-edge system bars
+        enableEdgeToEdge(
+            statusBarStyle = SystemBarStyle.dark(android.graphics.Color.TRANSPARENT),
+            navigationBarStyle = SystemBarStyle.dark(android.graphics.Color.TRANSPARENT)
+        )
+
+        setContent {
+            ClarityHDTheme {
+                ClarityHDApp()
+            }
+        }
+    }
+}
+
+@Composable
+private fun ClarityHDApp(
+    viewModel: EnhancerViewModel = viewModel()
+) {
+    val context = LocalContext.current
+    val screenState by viewModel.screenState.collectAsStateWithLifecycle()
+    val comparisonMode by viewModel.comparisonMode.collectAsStateWithLifecycle()
+    val snackbarMessage by viewModel.snackbarMessage.collectAsStateWithLifecycle()
+    val showExportSheet by viewModel.showExportSheet.collectAsStateWithLifecycle()
+    val isExporting by viewModel.isExporting.collectAsStateWithLifecycle()
+    val isLoadingPhoto by viewModel.isLoadingPhoto.collectAsStateWithLifecycle()
+
+    val snackbarHostState = remember { SnackbarHostState() }
+    var pendingCameraCapture by remember { mutableStateOf<Pair<File, Uri>?>(null) }
+
+    // Zero-permission Android Photo Picker (single photo only, no full gallery access)
+    val galleryLauncher = rememberLauncherForActivityResult(
+        contract = ActivityResultContracts.PickVisualMedia()
+    ) { uri ->
+        if (uri != null) {
+            viewModel.onPhotoSelected(uri)
+        }
+    }
+
+    // Camera capture launcher via ephemeral FileProvider cache file (deleted immediately after decoding)
+    val cameraLauncher = rememberLauncherForActivityResult(
+        contract = ActivityResultContracts.TakePicture()
+    ) { success ->
+        val capture = pendingCameraCapture
+        pendingCameraCapture = null
+        if (capture != null) {
+            val (tempFile, uri) = capture
+            if (success) {
+                viewModel.onPhotoSelected(uri = uri, tempFileToDelete = tempFile)
+            } else {
+                PhotoProcessor.deleteTempFileSafely(tempFile)
+            }
+        }
+    }
+
+    fun launchCameraCapture() {
+        runCatching {
+            val capture = PhotoProcessor.createCameraCaptureFile(context)
+            pendingCameraCapture = capture
+            cameraLauncher.launch(capture.second)
+        }.onFailure {
+            PhotoProcessor.deleteTempFileSafely(pendingCameraCapture?.first)
+            pendingCameraCapture = null
+            viewModel.showMessage(context.getString(R.string.error_camera_unavailable))
+        }
+    }
+
+    // Runtime camera permission launcher
+    val cameraPermissionLauncher = rememberLauncherForActivityResult(
+        contract = ActivityResultContracts.RequestPermission()
+    ) { granted ->
+        if (granted) {
+            launchCameraCapture()
+        } else {
+            viewModel.showMessage(context.getString(R.string.error_camera_denied))
+        }
+    }
+
+    fun onCameraClick() {
+        val hasPermission = ContextCompat.checkSelfPermission(
+            context,
+            Manifest.permission.CAMERA
+        ) == PackageManager.PERMISSION_GRANTED
+        if (hasPermission) {
+            launchCameraCapture()
+        } else {
+            cameraPermissionLauncher.launch(Manifest.permission.CAMERA)
+        }
+    }
+
+    fun onGalleryClick() {
+        galleryLauncher.launch(
+            PickVisualMediaRequest(ActivityResultContracts.PickVisualMedia.ImageOnly)
+        )
+    }
+
+    LaunchedEffect(snackbarMessage) {
+        val msg = snackbarMessage ?: return@LaunchedEffect
+        snackbarHostState.showSnackbar(msg)
+        viewModel.consumeMessage()
+    }
+
+    Scaffold(
+        modifier = Modifier.fillMaxSize(),
+        containerColor = MaterialTheme.colorScheme.background,
+        contentWindowInsets = WindowInsets(0, 0, 0, 0),
+        snackbarHost = {
+            SnackbarHost(
+                hostState = snackbarHostState,
+                modifier = Modifier.navigationBarsPadding()
+            )
+        }
+    ) { _ ->
+        Box(modifier = Modifier.fillMaxSize()) {
+            AnimatedContent(
+                targetState = screenState,
+                transitionSpec = { fadeIn() togetherWith fadeOut() },
+                contentKey = { it::class.java.simpleName },
+                label = "screen_transition"
+            ) { state ->
+                when (state) {
+                    is EnhancerScreenState.Home -> {
+                        HomeScreen(
+                            onUploadClick = ::onGalleryClick,
+                            onCameraClick = ::onCameraClick
+                        )
+                    }
+
+                    is EnhancerScreenState.PhotoReady -> {
+                        PhotoReadyScreen(
+                            state = state,
+                            onSelectTier = viewModel::selectQualityTier,
+                            onEnhanceClick = viewModel::startEnhancement,
+                            onReplaceClick = ::onGalleryClick,
+                            onBack = viewModel::goHome
+                        )
+                    }
+
+                    is EnhancerScreenState.Enhancing -> {
+                        EnhancingScreen(
+                            state = state,
+                            onCancel = viewModel::cancelEnhancement
+                        )
+                    }
+
+                    is EnhancerScreenState.Comparing -> {
+                        ComparisonScreen(
+                            state = state,
+                            comparisonMode = comparisonMode,
+                            onModeChange = viewModel::setComparisonMode,
+                            onSaveClick = { viewModel.setShowExportSheet(true) },
+                            onEnhanceAgain = viewModel::startEnhancement,
+                            onNewPhoto = viewModel::goHome,
+                            onBack = viewModel::returnToReadyOrHome
+                        )
+                    }
+
+                    is EnhancerScreenState.Error -> {
+                        ErrorScreen(
+                            state = state,
+                            onRetry = viewModel::startEnhancement,
+                            onBackHome = viewModel::goHome
+                        )
+                    }
+                }
+            }
+
+            if (isLoadingPhoto) {
+                Box(
+                    modifier = Modifier
+                        .fillMaxSize()
+                        .background(Color.Black.copy(alpha = 0.55f)),
+                    contentAlignment = Alignment.Center
+                ) {
+                    CircularProgressIndicator(color = MaterialTheme.colorScheme.primary)
+                }
+            }
+        }
+    }
+
+    val compareState = screenState as? EnhancerScreenState.Comparing
+    if (showExportSheet && compareState != null) {
+        ExportBottomSheet(
+            originalWidth = compareState.originalMetrics.width,
+            originalHeight = compareState.originalMetrics.height,
+            aspectRatioLabel = compareState.originalMetrics.aspectRatioLabel,
+            initialTier = compareState.tier,
+            isExporting = isExporting,
+            onDismiss = { viewModel.setShowExportSheet(false) },
+            onConfirmSave = { tier, format ->
+                viewModel.saveEnhancedPhoto(tier, format)
+            }
+        )
+    }
+}

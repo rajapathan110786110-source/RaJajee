@@ -1,0 +1,6 @@
+{
+  "name": "ClarityHD",
+  "description": "Enhance photo resolution, sharpness, clarity, and lighting to HD while preserving the original face, identity, and composition.",
+  "requestFramePermissions": [],
+  "majorCapabilities": ["MAJOR_CAPABILITY_SERVER_SIDE_GEMINI_API"]
+}

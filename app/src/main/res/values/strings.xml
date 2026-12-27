@@ -1,0 +1,72 @@
+<resources>
+    <string name="app_name">ClarityHD</string>
+    <string name="hero_title">Restore True HD Clarity</string>
+    <string name="hero_subtitle">Sharpen details, remove blur and noise, and upscale resolution—never altering faces, skin tone, or background.</string>
+
+    <string name="upload_from_gallery">Upload Photo</string>
+    <string name="capture_with_camera">Camera</string>
+    <string name="supported_formats">Supports JPG · JPEG · PNG · WEBP</string>
+
+    <string name="identity_shield_title">100% Identity Protection</string>
+    <string name="identity_shield_subtitle">Original face, expression, hair, clothes &amp; background stay untouched. Quality only.</string>
+    <string name="pillar_sharpness">Sharpen &amp; Deblur</string>
+    <string name="pillar_denoise">Denoise &amp; Depixelate</string>
+    <string name="pillar_lighting">Balanced Lighting</string>
+    <string name="pillar_aspect">Exact Aspect Ratio</string>
+
+    <string name="privacy_card_title">Private &amp; Encrypted</string>
+    <string name="privacy_card_subtitle">Your photos are never stored, backed up, shared, or exposed publicly.</string>
+    <string name="privacy_bullet_tls">Encrypted HTTPS transfer with App Check</string>
+    <string name="privacy_bullet_ephemeral">No permanent storage · temp copies erased immediately</string>
+    <string name="privacy_bullet_picker">Single-photo access only · no full gallery scan</string>
+    <string name="privacy_bullet_clean">No sharing, no filters, no ads, no trackers</string>
+
+    <string name="preview_title">Ready to Enhance</string>
+    <string name="original_badge">ORIGINAL</string>
+    <string name="enhanced_badge">ENHANCED</string>
+    <string name="identity_lock_chip">Identity Locked</string>
+    <string name="enhance_tier_label">Target Quality</string>
+    <string name="change_photo">Replace Photo</string>
+    <string name="photo_metrics_title">Photo Diagnostics</string>
+    <string name="metric_resolution">Resolution</string>
+    <string name="metric_format">Format</string>
+    <string name="metric_sharpness">Sharpness</string>
+    <string name="metric_noise">Noise Level</string>
+    <string name="metric_aspect">Aspect Ratio</string>
+    <string name="metric_file_size">File Size</string>
+
+    <string name="enhancing_title">Enhancing Photo Quality</string>
+    <string name="enhancing_stage_analyze">Measuring optical sharpness &amp; noise profile…</string>
+    <string name="enhancing_stage_denoise">Removing blur, grain &amp; compression artifacts…</string>
+    <string name="enhancing_stage_restore">Restoring natural HD details with identity lock…</string>
+    <string name="enhancing_stage_upscale">Refining resolution &amp; preserving aspect ratio…</string>
+    <string name="enhancing_eta">Encrypted AI restoration typically takes 20–50 seconds.</string>
+    <string name="cancel_enhancement">Cancel</string>
+
+    <string name="compare_title">Before &amp; After</string>
+    <string name="mode_slider">Slider</string>
+    <string name="mode_side_by_side">Side by Side</string>
+    <string name="zoom_hint">Pinch or double-tap to zoom both photos</string>
+    <string name="download_photo">Save Photo</string>
+    <string name="enhance_another">New Photo</string>
+    <string name="re_enhance">Enhance Again</string>
+
+    <string name="export_sheet_title">Save Enhanced Photo</string>
+    <string name="export_resolution_label">Output Resolution</string>
+    <string name="export_format_label">File Format</string>
+    <string name="export_safe_note">Never overwrites your original photo. Saved privately to your device gallery.</string>
+    <string name="export_confirm_button">Save to Gallery</string>
+    <string name="export_saving">Saving to Gallery…</string>
+    <string name="export_success_title">Saved Privately to Gallery</string>
+
+    <string name="error_title">Enhancement Issue</string>
+    <string name="error_retry">Try Again</string>
+    <string name="error_back_home">Choose Another Photo</string>
+    <string name="error_camera_denied">Camera permission is required to capture a photo. You can still upload from Gallery.</string>
+    <string name="error_camera_unavailable">Could not open camera on this device.</string>
+    <string name="cd_back">Go back</string>
+    <string name="cd_original_photo">Original uploaded photo</string>
+    <string name="cd_enhanced_photo">Enhanced HD photo</string>
+    <string name="cd_comparison_slider">Before and after comparison divider slider</string>
+    <string name="cd_hero_art">Optical studio lens and crystal glass</string>
+</resources>
